@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router";
 import { Card } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
 import { Badge } from "../../components/ui/badge";
 import { Progress } from "../../components/ui/progress";
 import {
@@ -13,7 +14,11 @@ import {
   FileText,
   User,
   Award,
+  KeyRound,
 } from "lucide-react";
+import { httpsCallable } from "firebase/functions";
+import { toast } from "sonner";
+import { functions } from "../../lib/firebase";
 import { getCourse, getLessonsWithQuiz, getLessonSurveyCounts, type Course, type Module } from "../../lib/courses";
 import { useAuth } from "../../components/auth/AuthProvider";
 import {
@@ -39,6 +44,16 @@ import { checkoutBundle, checkoutModule } from "../../lib/stripeCheckout";
 import { setAdminReviewSession } from "../../lib/adminReviewMode";
 import { Lock } from "lucide-react";
 
+const PRODUCT_KEY_INPUT_ID = "course-product-key";
+
+/** Scrolls to the product key box and focuses its input. */
+function focusProductKeyInput() {
+  const input = document.getElementById(PRODUCT_KEY_INPUT_ID) as HTMLInputElement | null;
+  if (!input) return;
+  input.scrollIntoView({ behavior: "smooth", block: "center" });
+  input.focus({ preventScroll: true });
+}
+
 export function CourseDetail() {
   useScreenAnalytics("course_detail");
   const { courseId } = useParams<{ courseId: string }>();
@@ -56,6 +71,9 @@ export function CourseDetail() {
   const [paidModuleIds, setPaidModuleIds] = useState<string[]>([]);
   const [purchasingModuleId, setPurchasingModuleId] = useState<string | null>(null);
   const [purchasingBundle, setPurchasingBundle] = useState(false);
+  const [productKey, setProductKey] = useState("");
+  const [redeemingKey, setRedeemingKey] = useState(false);
+  const [productKeyError, setProductKeyError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!courseId || !user) {
@@ -181,6 +199,37 @@ export function CourseDetail() {
   const bundleChargeDollars = Math.min(bundlePriceDollars, unpaidTotalDollars);
   const showBundleOffer =
     !ownsAllPaidModules && bundlePriceDollars > 0 && unpaidTotalDollars > bundlePriceDollars && Boolean(course.id);
+  // Product keys (admin-issued) unlock every paid module, like the bundle.
+  // Admins already own everything (ownsAllPaidModules), so they never see this.
+  const showProductKeyBox = !ownsAllPaidModules && Boolean(course.id);
+
+  const redeemProductKey = async () => {
+    if (!course.id || !user) return;
+    const code = productKey.trim();
+    if (!code) {
+      setProductKeyError("Enter a product key.");
+      return;
+    }
+    setRedeemingKey(true);
+    setProductKeyError(null);
+    try {
+      const fn = httpsCallable<{ courseId: string; code: string }, { alreadyRedeemed: boolean; modules: number }>(
+        functions,
+        "redeemCourseProductKey"
+      );
+      await fn({ courseId: course.id, code });
+      const paidMods = await getPaidModuleIds(user.uid);
+      setPaidModuleIds(paidMods);
+      setProductKey("");
+      toast.success("Product key applied — the course is unlocked");
+    } catch (e) {
+      console.error("Redeem product key:", e);
+      setProductKeyError(e instanceof Error && e.message ? e.message : "Couldn't redeem that product key.");
+    } finally {
+      setRedeemingKey(false);
+    }
+  };
+
   const courseProgressValue = courseProgress
     ? calculateCourseProgress(
         course,
@@ -311,6 +360,63 @@ export function CourseDetail() {
         </Card>
       )}
 
+      {showProductKeyBox && (
+        <Card className="p-6 mb-6">
+          <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+            <div className="md:max-w-md">
+              <p className="text-xs font-semibold uppercase tracking-wider text-accent">Pay or enter a product key</p>
+              <h2 className="text-xl font-bold text-foreground mt-1 flex items-center gap-2">
+                <KeyRound className="w-5 h-5" />
+                Have a product key?
+              </h2>
+              <p className="text-sm text-muted-foreground mt-1">
+                {showBundleOffer ? "Buy the bundle above or modules" : "Buy modules"} individually below — or, if
+                your organization gave you a product key, enter it here to unlock the whole course.
+              </p>
+            </div>
+            <form
+              className="w-full md:w-auto"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void redeemProductKey();
+              }}
+            >
+              <div className="flex gap-2">
+                <Input
+                  id={PRODUCT_KEY_INPUT_ID}
+                  value={productKey}
+                  onChange={(e) => {
+                    setProductKey(e.target.value.toUpperCase());
+                    if (productKeyError) setProductKeyError(null);
+                  }}
+                  placeholder="XXXX-XXXX-XXXX"
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  maxLength={64}
+                  aria-label="Product key"
+                  aria-invalid={productKeyError ? true : undefined}
+                  aria-describedby={productKeyError ? `${PRODUCT_KEY_INPUT_ID}-error` : undefined}
+                  className="font-mono tracking-wider md:w-56"
+                />
+                <Button
+                  type="submit"
+                  className="bg-accent hover:bg-accent/90 text-accent-foreground font-bold"
+                  disabled={redeemingKey || !productKey.trim()}
+                >
+                  {redeemingKey ? "Redeeming…" : "Redeem"}
+                </Button>
+              </div>
+              {productKeyError && (
+                <p id={`${PRODUCT_KEY_INPUT_ID}-error`} className="text-sm text-destructive mt-2">
+                  {productKeyError}
+                </p>
+              )}
+            </form>
+          </div>
+        </Card>
+      )}
+
       {/* Modules */}
       <div className="space-y-4">
         <div>
@@ -385,6 +491,15 @@ export function CourseDetail() {
                           </Badge>
                         ))}
                       </div>
+                    )}
+                    {showProductKeyBox && !hasModulePaidAccess && Number(module.price) > 0 && (
+                      <button
+                        type="button"
+                        onClick={focusProductKeyInput}
+                        className="text-xs font-medium text-accent underline underline-offset-2 hover:text-accent/80"
+                      >
+                        or enter a product key
+                      </button>
                     )}
                   </div>
                   {!hasModulePaidAccess && Number(module.price) > 0 && course.id && (

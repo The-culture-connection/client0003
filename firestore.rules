@@ -103,13 +103,19 @@ service cloud.firestore {
       allow read: if isSignedIn();
       allow create: if isOwner(userId)
         && !dataHasStaffRole(request.resource.data)
+        // Unlocked course modules are granted only by the server (Stripe
+        // fulfillment, product keys) — a new account starts with none.
+        && request.resource.data.get('membership', {}).get('paid_modules', []).size() == 0
         || hasStaffClaim();
       allow update: if hasStaffClaim()
         || (isOwner(userId) && !gainedPrivilegedUserFields()
           && ownerContentSuspensionUnchanged()
           && ownerAccountBanUnchanged()
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['gamification'])
-          && userBadgesEarnedUnchanged());
+          && userBadgesEarnedUnchanged()
+          // Owners can't unlock paid modules for themselves.
+          && request.resource.data.get('membership', {}).get('paid_modules', [])
+            == resource.data.get('membership', {}).get('paid_modules', []));
       allow delete: if hasStaffClaim();
     }
 
@@ -632,6 +638,18 @@ service cloud.firestore {
         || (isSignedIn()
           && resource.data.author_id == request.auth.uid
           && request.resource.data.author_id == resource.data.author_id);
+    }
+
+    // ---- Course product keys --------------------------------------------
+    // Admin-issued codes that unlock a course (courseProductKeys.ts). Staff
+    // read them in the course editor; all writes go through callables.
+    match /course_product_keys/{code} {
+      allow read: if hasStaffClaim();
+      allow write: if false;
+    }
+    match /course_product_keys/{code}/redemptions/{uid} {
+      allow read: if hasStaffClaim();
+      allow write: if false;
     }
 
     // ---- In-app events (livestream + speed-networking breakouts) ---------

@@ -99,6 +99,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../../componen
 import { SKILL_CATEGORIES, ALL_SKILLS, type SkillCategory } from "../../lib/onboardingData";
 import { Checkbox } from "../../components/ui/checkbox";
 import { LessonSurveyCheckpointEditor } from "../../components/admin/LessonSurveyCheckpointEditor";
+import { CourseProductKeysPanel } from "../../components/admin/CourseProductKeysPanel";
 import { mergeDraftLessons, persistMergedMediaLesson } from "../../lib/mergeLessons";
 import {
   type DraftSlide,
@@ -1498,6 +1499,7 @@ export function CourseBuilder() {
           <TabsTrigger value="modules">Modules & Lessons</TabsTrigger>
           <TabsTrigger value="assignment">Assignment</TabsTrigger>
           <TabsTrigger value="preview">Preview</TabsTrigger>
+          <TabsTrigger value="productKeys">Product Keys</TabsTrigger>
         </TabsList>
 
         {/* Course Metadata Tab */}
@@ -2623,6 +2625,11 @@ export function CourseBuilder() {
               </div>
             </div>
           </Card>
+        </TabsContent>
+
+        {/* Product Keys Tab */}
+        <TabsContent value="productKeys" className="space-y-6">
+          <CourseProductKeysPanel courseId={createdCourseId ?? editingCourseId} />
         </TabsContent>
       </Tabs>
 
