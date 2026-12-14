@@ -7,9 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../analytics/expansion_analytics.dart';
 import '../auth/auth_controller.dart';
-import '../mortarverse/widgets/glow_pill_button.dart';
-import '../mortarverse/widgets/torn_panel.dart';
-import '../theme/app_theme.dart';
+import '../theme/expansion_board.dart';
 
 class AuthSignInScreen extends StatefulWidget {
   const AuthSignInScreen({super.key});
@@ -83,136 +81,73 @@ class _AuthSignInScreenState extends State<AuthSignInScreen> {
     }
   }
 
-  // Mockup field styling: italic tracked label above a translucent bar
-  // with a white underline.
-  static const _fieldLabel = TextStyle(
-    color: Color(0xFFDED7CB),
-    fontSize: 12,
-    fontStyle: FontStyle.italic,
-    fontWeight: FontWeight.w600,
-    letterSpacing: 3,
-  );
-  static const _fieldDecoration = InputDecoration(
-    filled: true,
-    fillColor: Color(0x30FFFFFF),
-    border: UnderlineInputBorder(),
-    enabledBorder: UnderlineInputBorder(
-      borderSide: BorderSide(color: Colors.white, width: 1.4),
-    ),
-    focusedBorder: UnderlineInputBorder(
-      borderSide: BorderSide(color: AppColors.primary, width: 2),
-    ),
-    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-  );
-
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () {
-            unawaited(
-              ExpansionAnalytics.log('auth_sign_in_back_to_landing', sourceScreen: 'auth_sign_in'),
-            );
-            context.go('/');
-          },
-        ),
-        title: const Text('SIGN IN'),
-      ),
-      body: Stack(
-        children: [
-          SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 28, 20, 24),
-              child: TornPanel(
-                seed: 8,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 40, 24, 28),
-                  child: Form(
-                    key: _formKey,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Text(
-                          'MORTARVERSE',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontFamily: 'ArchivoBlack',
-                            color: AppColors.foreground,
-                            fontSize: 20,
-                            letterSpacing: 2.4,
-                          ),
-                        ),
-                        const SizedBox(height: 28),
-                const Text('EMAIL', textAlign: TextAlign.center, style: _fieldLabel),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _email,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: _fieldDecoration,
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Enter your email' : null,
-                ),
-                const SizedBox(height: 16),
-                const Text('PASSWORD', textAlign: TextAlign.center, style: _fieldLabel),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _password,
-                  obscureText: true,
-                  decoration: _fieldDecoration,
-                  validator: (v) =>
-                      (v == null || v.isEmpty) ? 'Enter your password' : null,
-                ),
-                if (_error != null) ...[
-                  const SizedBox(height: 16),
-                  Text(_error!, style: const TextStyle(color: Colors.redAccent)),
-                ],
-                const SizedBox(height: 24),
-                GlowPillButton(
-                  label: 'Sign in',
-                  filled: true,
-                  expand: true,
-                  busy: _busy,
-                  onPressed: _submit,
-                ),
-                const SizedBox(height: 26),
-                const Text(
-                  "HAVEN'T JOINED THE CREW YET?",
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 12.5,
-                    fontStyle: FontStyle.italic,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.6,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Center(
-                  child: GlowPillButton(
-                    label: 'Sign up',
-                    onPressed: () => context.push('/auth/sign-up'),
-                  ),
-                ),
-                TextButton(
-                  onPressed: () {
-                    unawaited(
-                      ExpansionAnalytics.log('auth_sign_in_navigate_to_claim', sourceScreen: 'auth_sign_in'),
-                    );
-                    context.push('/auth/claim');
-                  },
-                  child: const Text('Have an invite? Claim account'),
-                ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+    // Claude Design "Current app style" › AppSignIn.dc.html.
+    return ExAuthScaffold(
+      onBack: () {
+        unawaited(
+          ExpansionAnalytics.log('auth_sign_in_back_to_landing', sourceScreen: 'auth_sign_in'),
+        );
+        context.go('/');
+      },
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('MORTARVERSE', style: Ex.wordmark),
+            const SizedBox(height: 40),
+            const Text('Sign in to Expansion', style: Ex.authTitle),
+            const SizedBox(height: 12),
+            const Text(
+              'The invite-only network for MORTAR alumni and partners.',
+              style: Ex.lede,
             ),
-          ),
-        ],
+            const SizedBox(height: 34),
+            ExUnderlineField(
+              label: 'Email',
+              hint: 'you@business.com',
+              controller: _email,
+              keyboardType: TextInputType.emailAddress,
+              autocorrect: false,
+              textInputAction: TextInputAction.next,
+              validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter your email' : null,
+            ),
+            const SizedBox(height: 18),
+            ExUnderlineField(
+              label: 'Password',
+              hint: '••••••••',
+              controller: _password,
+              obscure: true,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submit(),
+              validator: (v) => (v == null || v.isEmpty) ? 'Enter your password' : null,
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 16),
+              Text(_error!, style: Ex.meta.copyWith(color: Ex.live)),
+            ],
+            const SizedBox(height: 30),
+            ExPill(label: 'Sign in', busy: _busy, onPressed: _submit),
+            const SizedBox(height: 10),
+            ExPill(
+              label: 'I have an invite code',
+              kind: ExPillKind.outline,
+              onPressed: () {
+                unawaited(
+                  ExpansionAnalytics.log('auth_sign_in_navigate_to_claim', sourceScreen: 'auth_sign_in'),
+                );
+                context.push('/auth/claim');
+              },
+            ),
+            const SizedBox(height: 16),
+            ExTextLink(
+              label: 'New here? Create an account',
+              onTap: () => context.push('/auth/sign-up'),
+            ),
+          ],
+        ),
       ),
     );
   }

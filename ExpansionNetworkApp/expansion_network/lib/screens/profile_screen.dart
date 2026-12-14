@@ -13,14 +13,15 @@ import '../profile/profile_utils.dart';
 import '../services/events_repository.dart';
 import '../services/push_notifications_service.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/app_theme.dart';
+import '../theme/cosmic.dart';
+import '../theme/expansion_board.dart';
 import '../utils/relative_time.dart';
 import '../utils/staff_claims.dart';
-import '../widgets/profile_section_card.dart';
 import '../widgets/profile_user_blocks.dart';
-import '../theme/cosmic_content.dart';
 
 /// Profile tab — `users/{uid}` fields grouped like onboarding (steps 1–7).
+///
+/// Claude Design "Current app style" › AppProfile.dc.html.
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
 
@@ -44,7 +45,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final authUser = FirebaseAuth.instance.currentUser;
     if (authUser == null) {
       return const Scaffold(
-        body: Center(child: Text('Sign in to view your profile.')),
+        backgroundColor: Colors.transparent,
+        body: Center(child: Text('Sign in to view your profile.', style: Ex.lede)),
       );
     }
 
@@ -55,13 +57,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return Scaffold(
+            backgroundColor: Colors.transparent,
             body: Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
                   'Could not load profile.\n${snapshot.error}',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: AppColors.mutedForeground),
+                  style: Ex.lede,
                 ),
               ),
             ),
@@ -69,23 +72,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
         }
         if (!snapshot.hasData) {
           return const Scaffold(
-            body: Center(child: CircularProgressIndicator(color: AppColors.primary)),
+            backgroundColor: Colors.transparent,
+            body: Center(child: CircularProgressIndicator(color: Ex.red)),
           );
         }
         final doc = snapshot.data!;
         if (!doc.exists || doc.data() == null) {
           return Scaffold(
+            backgroundColor: Colors.transparent,
             body: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Text('No profile document yet.'),
-                  const SizedBox(height: 16),
-                  FilledButton(
-                    onPressed: () => context.go('/onboarding'),
-                    child: const Text('Complete onboarding'),
-                  ),
-                ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Ex.gutter),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Text('No profile document yet.', style: Ex.lede),
+                    const SizedBox(height: 16),
+                    ExPill(
+                      label: 'Complete onboarding',
+                      expand: false,
+                      onPressed: () => context.go('/onboarding'),
+                    ),
+                  ],
+                ),
               ),
             ),
           );
@@ -123,299 +132,414 @@ class _ProfileBody extends StatelessWidget {
     final businessLogoUrl = profileString(data['business_logo_url']);
 
     return Scaffold(
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      backgroundColor: Colors.transparent,
+      body: Stack(
         children: [
-          SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(4, 8, 8, 0),
-              child: Row(
-                children: [
-                  // Obvious way back out of the Commons ("not intuitive to
-                  // navigate out of this page back to the general page").
-                  IconButton(
-                    icon: const Icon(Icons.arrow_back),
-                    tooltip: 'Back to the MORTARVERSE',
-                    onPressed: () => context.canPop()
-                        ? context.pop()
-                        : context.go('/mortarverse'),
+          const ExRedPlanet(),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+                  child: Row(
+                    children: [
+                      // Obvious way back out of the Commons ("not intuitive to
+                      // navigate out of this page back to the general page").
+                      ExBackButton(
+                        tooltip: 'Back to the MORTARVERSE',
+                        onTap: () => context.canPop()
+                            ? context.pop()
+                            : context.go('/mortarverse'),
+                      ),
+                      const Spacer(),
+                      _HeaderIcon(
+                        icon: Icons.logout_rounded,
+                        tooltip: 'Back to the MORTARVERSE',
+                        onPressed: () {
+                          unawaited(
+                            ExpansionAnalytics.log('profile_exit_to_mortarverse_clicked', sourceScreen: 'profile'),
+                          );
+                          context.go('/mortarverse');
+                        },
+                      ),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(44, 44),
+                        ),
+                        onPressed: () async {
+                          unawaited(
+                            ExpansionAnalytics.log('profile_sign_out_clicked', sourceScreen: 'profile'),
+                          );
+                          // Detach this device's FCM token before sign-out so the backend
+                          // stops targeting it (must run while currentUser is still set).
+                          await PushNotificationsService().removeTokenForCurrentUser();
+                          await FirebaseAuth.instance.signOut();
+                          if (context.mounted) context.go('/');
+                        },
+                        child: Text('Sign out'.toUpperCase(), style: Ex.pill),
+                      ),
+                    ],
                   ),
-                  Text(
-                    'Profile',
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    onPressed: () => context.push('/card'),
-                    icon: const Icon(Icons.badge_outlined, color: AppColors.mutedForeground),
-                    tooltip: 'My Card',
-                  ),
-                  IconButton(
-                    onPressed: () {
-                      unawaited(
-                        ExpansionAnalytics.log('profile_exit_to_mortarverse_clicked', sourceScreen: 'profile'),
-                      );
-                      context.go('/mortarverse');
-                    },
-                    icon: const Icon(Icons.logout_rounded, color: AppColors.mutedForeground),
-                    tooltip: 'Back to the MORTARVERSE',
-                  ),
-                  TextButton(
-                    onPressed: () async {
-                      unawaited(
-                        ExpansionAnalytics.log('profile_sign_out_clicked', sourceScreen: 'profile'),
-                      );
-                      // Detach this device's FCM token before sign-out so the backend
-                      // stops targeting it (must run while currentUser is still set).
-                      await PushNotificationsService().removeTokenForCurrentUser();
-                      await FirebaseAuth.instance.signOut();
-                      if (context.mounted) context.go('/');
-                    },
-                    child: const Text('Sign out'),
-                  ),
-                  IconButton(
-                    onPressed: () => context.push('/profile/edit'),
-                    icon: const Icon(Icons.edit_outlined, color: AppColors.mutedForeground),
-                    tooltip: 'Edit all sections',
-                  ),
-                ],
+                ),
               ),
-            ),
-          ),
-          Expanded(
-            child: CustomScrollView(
-              slivers: [
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(Ex.gutter, 0, Ex.gutter, 100),
+                  children: [
+                    // Identity: 88px disc, 22/600 name, 12px muted line.
+                    Row(
                       children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            ProfileAvatar(photoUrl: photoUrl, initials: initials),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    name,
-                                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w500),
-                                  ),
-                                  if (subtitle != null) ...[
-                                    const SizedBox(height: 4),
-                                    Text(subtitle, style: const TextStyle(fontSize: 13, color: AppColors.mutedForeground)),
-                                  ],
-                                  if (businessLogoUrl != null) ...[
-                                    const SizedBox(height: 10),
-                                    Row(
-                                      children: [
-                                        ClipRRect(
-                                          borderRadius: Cosmic.chipRadius,
-                                          child: CachedNetworkImage(
-                                            imageUrl: businessLogoUrl,
-                                            width: 40,
-                                            height: 40,
-                                            fit: BoxFit.cover,
-                                            placeholder: (_, __) => Container(
-                                              width: 40,
-                                              height: 40,
-                                              color: AppColors.secondary,
-                                            ),
-                                            errorWidget: (_, __, ___) => const SizedBox.shrink(),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        const Text(
-                                          'Business logo',
-                                          style: TextStyle(fontSize: 12, color: AppColors.mutedForeground),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ],
+                        _ProfileDisc(photoUrl: photoUrl, initials: initials),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                name,
+                                style: const TextStyle(
+                                  fontFamily: Cosmic.fontFamily,
+                                  fontSize: 22,
+                                  height: 1.15,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.22,
+                                  color: Colors.white,
+                                ),
                               ),
+                              if (subtitle != null) ...[
+                                const SizedBox(height: 6),
+                                Text(subtitle, style: Ex.meta),
+                              ],
+                              if (businessLogoUrl != null) ...[
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(14),
+                                      child: CachedNetworkImage(
+                                        imageUrl: businessLogoUrl,
+                                        width: 40,
+                                        height: 40,
+                                        fit: BoxFit.cover,
+                                        placeholder: (_, __) => Container(
+                                          width: 40,
+                                          height: 40,
+                                          color: Ex.slot,
+                                        ),
+                                        errorWidget: (_, __, ___) => const SizedBox.shrink(),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    const Text('Business logo', style: Ex.meta),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: profileRoleAndBadgeChips(data),
+                    ),
+                    if (_featuredBadgeLine(data) != null) ...[
+                      const SizedBox(height: 10),
+                      Text(_featuredBadgeLine(data)!, style: Ex.meta),
+                    ],
+                    const SizedBox(height: 16),
+                    // Edit profile / Member card — 44px pills, 8px apart.
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Tooltip(
+                            message: 'Edit all sections',
+                            child: ExPill(
+                              label: 'Edit profile',
+                              kind: ExPillKind.outline,
+                              height: 44,
+                              onPressed: () => context.push('/profile/edit'),
                             ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: profileRoleAndBadgeChips(data),
-                        ),
-                        if (_featuredBadgeLine(data) != null) ...[
-                          const SizedBox(height: 10),
-                          Text(
-                            _featuredBadgeLine(data)!,
-                            style: const TextStyle(fontSize: 12, color: AppColors.mutedForeground),
                           ),
-                        ],
-                        const SizedBox(height: 8),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton(
-                            onPressed: () => context.push('/profile/achievements'),
-                            child: const Text('View achievements'),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Tooltip(
+                            message: 'My Card',
+                            child: ExPill(
+                              label: 'Member card',
+                              height: 44,
+                              onPressed: () => context.push('/card'),
+                            ),
                           ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 16,
+                      children: [
+                        ExTextLink(
+                          label: 'View achievements',
+                          color: Ex.gold,
+                          bold: true,
+                          center: false,
+                          onTap: () => context.push('/profile/achievements'),
                         ),
                         FutureBuilder<bool>(
                           future: currentUserHasStaffClaim(),
                           builder: (context, staffSnap) {
                             if (staffSnap.data != true) return const SizedBox.shrink();
-                            return Align(
-                              alignment: Alignment.centerLeft,
-                              child: TextButton(
-                                onPressed: () {
-                                  unawaited(
-                                    ExpansionAnalytics.log(
-                                      'profile_staff_reports_clicked',
-                                      sourceScreen: 'profile',
-                                    ),
-                                  );
-                                  context.push('/admin/reports');
-                                },
-                                child: const Text('Staff: user reports'),
-                              ),
+                            return ExTextLink(
+                              label: 'Staff: user reports',
+                              color: Ex.gold,
+                              bold: true,
+                              center: false,
+                              onTap: () {
+                                unawaited(
+                                  ExpansionAnalytics.log(
+                                    'profile_staff_reports_clicked',
+                                    sourceScreen: 'profile',
+                                  ),
+                                );
+                                context.push('/admin/reports');
+                              },
                             );
                           },
                         ),
                       ],
                     ),
-                  ),
+                    _ProfileSection(
+                      title: 'Identity & location',
+                      onEdit: () => _pushEdit(context, ProfileEditSections.identity),
+                      child: ProfileIdentitySection(
+                        data: data,
+                        email: email,
+                        showEmail: true,
+                      ),
+                    ),
+                    _ProfileSection(
+                      title: 'Business goals',
+                      onEdit: () => _pushEdit(context, ProfileEditSections.goals),
+                      child: goals.isEmpty
+                          ? const Text('No goals selected yet.', style: Ex.lede)
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                for (final g in goals)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 6),
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        const Text('• ', style: Ex.lede),
+                                        Expanded(child: Text(g, style: Ex.lede)),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                    ),
+                    // Design: "I offer" — teal chips.
+                    _ProfileSection(
+                      title: 'I offer',
+                      editTooltip: 'Edit Skills you’re confident in',
+                      onEdit: () => _pushEdit(context, ProfileEditSections.skillsConfident),
+                      child: confident.isEmpty
+                          ? const Text('None selected.', style: Ex.lede)
+                          : Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [for (final s in confident) _SkillChip(s, color: Ex.teal)],
+                            ),
+                    ),
+                    // Design: "I need" — pink chips.
+                    _ProfileSection(
+                      title: 'I need',
+                      editTooltip: 'Edit Skills you want to acquire',
+                      onEdit: () => _pushEdit(context, ProfileEditSections.skillsDesired),
+                      child: desired.isEmpty
+                          ? const Text('None selected.', style: Ex.lede)
+                          : Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [for (final s in desired) _SkillChip(s, color: Ex.pink)],
+                            ),
+                    ),
+                    _ProfileSection(
+                      title: 'Tribe',
+                      onEdit: () => _pushEdit(context, ProfileEditSections.industry),
+                      child: Text(tribe ?? '—', style: Ex.lede),
+                    ),
+                    _ProfileSection(
+                      title: 'Ideal work structure',
+                      onEdit: () => _pushEdit(context, ProfileEditSections.work),
+                      child: profileWorkStructureRows(data),
+                    ),
+                    _ProfileSection(
+                      title: 'Profile links',
+                      onEdit: () => _pushEdit(context, ProfileEditSections.links),
+                      child: ProfileLinksSection(data: data),
+                    ),
+                    _ProfileSubmittedEventsSection(uid: authUser.uid),
+                    const SizedBox(height: 24),
+                    ProfileAchievementsCard(data: data),
+                    const SizedBox(height: 16),
+                    const ProfileCertificatesPlaceholderCard(),
+                  ],
                 ),
-                const SliverToBoxAdapter(child: Divider(color: AppColors.border)),
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-                  sliver: SliverList(
-                    delegate: SliverChildListDelegate([
-                      ProfileSectionCard(
-                        step: 1,
-                        title: 'Identity & location',
-                        onEdit: () => _pushEdit(context, ProfileEditSections.identity),
-                        child: ProfileIdentitySection(
-                          data: data,
-                          email: email,
-                          showEmail: true,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      ProfileSectionCard(
-                        step: 2,
-                        title: 'Business goals',
-                        onEdit: () => _pushEdit(context, ProfileEditSections.goals),
-                        child: goals.isEmpty
-                            ? const Text(
-                                'No goals selected yet.',
-                                style: TextStyle(fontSize: 13, color: AppColors.mutedForeground),
-                              )
-                            : Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  for (final g in goals)
-                                    Padding(
-                                      padding: const EdgeInsets.only(bottom: 6),
-                                      child: Row(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          const Text('• ', style: TextStyle(color: AppColors.mutedForeground)),
-                                          Expanded(
-                                            child: Text(g, style: const TextStyle(fontSize: 13, color: AppColors.mutedForeground, height: 1.35)),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                ],
-                              ),
-                      ),
-                      const SizedBox(height: 16),
-                      ProfileSectionCard(
-                        step: 3,
-                        title: 'Skills you’re confident in',
-                        onEdit: () => _pushEdit(context, ProfileEditSections.skillsConfident),
-                        child: confident.isEmpty
-                            ? const Text(
-                                'None selected.',
-                                style: TextStyle(fontSize: 13, color: AppColors.mutedForeground),
-                              )
-                            : Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  for (final s in confident)
-                                    Chip(
-                                      label: Text(s, style: const TextStyle(fontSize: 13)),
-                                      backgroundColor: AppColors.primary.withValues(alpha: 0.15),
-                                      side: BorderSide.none,
-                                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                                    ),
-                                ],
-                              ),
-                      ),
-                      const SizedBox(height: 16),
-                      ProfileSectionCard(
-                        step: 4,
-                        title: 'Skills you want to acquire',
-                        onEdit: () => _pushEdit(context, ProfileEditSections.skillsDesired),
-                        child: desired.isEmpty
-                            ? const Text(
-                                'None selected.',
-                                style: TextStyle(fontSize: 13, color: AppColors.mutedForeground),
-                              )
-                            : Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  for (final s in desired)
-                                    Chip(
-                                      label: Text(s, style: const TextStyle(fontSize: 13)),
-                                      backgroundColor: AppColors.secondary,
-                                      side: const BorderSide(color: AppColors.border),
-                                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                                    ),
-                                ],
-                              ),
-                      ),
-                      const SizedBox(height: 16),
-                      ProfileSectionCard(
-                        step: 5,
-                        title: 'Tribe',
-                        onEdit: () => _pushEdit(context, ProfileEditSections.industry),
-                        child: Text(
-                          tribe ?? '—',
-                          style: const TextStyle(fontSize: 13, color: AppColors.mutedForeground),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      ProfileSectionCard(
-                        step: 6,
-                        title: 'Ideal work structure',
-                        onEdit: () => _pushEdit(context, ProfileEditSections.work),
-                        child: profileWorkStructureRows(data),
-                      ),
-                      const SizedBox(height: 16),
-                      ProfileSectionCard(
-                        step: 7,
-                        title: 'Profile links',
-                        onEdit: () => _pushEdit(context, ProfileEditSections.links),
-                        child: ProfileLinksSection(data: data),
-                      ),
-                      const SizedBox(height: 16),
-                      _ProfileSubmittedEventsSection(uid: authUser.uid),
-                      const SizedBox(height: 16),
-                      ProfileAchievementsCard(data: data),
-                      const SizedBox(height: 16),
-                      const ProfileCertificatesPlaceholderCard(),
-                    ]),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 44×44 header icon (design: 20px glyph, white).
+class _HeaderIcon extends StatelessWidget {
+  const _HeaderIcon({required this.icon, required this.tooltip, required this.onPressed});
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 44,
+      height: 44,
+      child: IconButton(
+        padding: EdgeInsets.zero,
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: Icon(icon, size: 20, color: Colors.white),
+      ),
+    );
+  }
+}
+
+/// The design's 88px photo disc: gold slot with the photo over it.
+class _ProfileDisc extends StatelessWidget {
+  const _ProfileDisc({required this.photoUrl, required this.initials});
+
+  final String? photoUrl;
+  final String initials;
+
+  @override
+  Widget build(BuildContext context) {
+    return CircleAvatar(
+      radius: 44,
+      backgroundColor: Ex.gold,
+      backgroundImage: photoUrl != null ? CachedNetworkImageProvider(photoUrl!) : null,
+      child: photoUrl == null
+          ? Text(
+              initials,
+              style: const TextStyle(
+                fontFamily: Cosmic.fontFamily,
+                fontSize: 22,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF6B6447),
+              ),
+            )
+          : null,
+    );
+  }
+}
+
+/// Section label as the design writes it — 11/600, .24em, uppercase,
+/// `rgba(255,255,255,.85)` — with the section's edit pencil beside it.
+class _ProfileSection extends StatelessWidget {
+  const _ProfileSection({
+    required this.title,
+    required this.child,
+    this.onEdit,
+    this.editTooltip,
+  });
+
+  final String title;
+  final Widget child;
+  final VoidCallback? onEdit;
+  final String? editTooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            height: 40,
+            child: Row(
+              children: [
+                Expanded(child: _SectionLabel(title)),
+                if (onEdit != null)
+                  IconButton(
+                    onPressed: onEdit,
+                    icon: const Icon(Icons.edit_outlined, size: 18, color: Ex.gold),
+                    tooltip: editTooltip ?? 'Edit $title',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
                   ),
-                ),
               ],
             ),
           ),
+          child,
         ],
+      ),
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text.toUpperCase(),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        fontFamily: Cosmic.fontFamily,
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 2.64,
+        color: Color(0xD9FFFFFF),
+      ),
+    );
+  }
+}
+
+/// Skill chip — 12/600 black on teal (offer) or pink (need), 7×10, r14.
+class _SkillChip extends StatelessWidget {
+  const _SkillChip(this.label, {required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(14)),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontFamily: Cosmic.fontFamily,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: Colors.black,
+        ),
       ),
     );
   }
@@ -429,58 +553,43 @@ class _ProfileSubmittedEventsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final repo = EventsRepository();
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.glassFill,
-        borderRadius: Cosmic.chipRadius,
-        border: Border.all(color: AppColors.border),
-      ),
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Events you submitted',
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 4),
+          const _SectionLabel('Events you submitted'),
+          const SizedBox(height: 6),
           const Text(
             'Status only — reviews are done in Digital Curriculum.',
-            style: TextStyle(fontSize: 12, color: AppColors.mutedForeground),
+            style: Ex.meta,
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           StreamBuilder<List<CommunityEvent>>(
             stream: repo.watchEventsCreatedBy(uid),
             builder: (context, snap) {
               if (snap.hasError) {
-                return Text(
-                  'Could not load events.\n${snap.error}',
-                  style: const TextStyle(fontSize: 12, color: AppColors.mutedForeground),
-                );
+                return Text('Could not load events.\n${snap.error}', style: Ex.meta);
               }
               final list = snap.data ?? [];
               if (list.isEmpty) {
-                return const Text(
-                  'No events submitted from the app yet.',
-                  style: TextStyle(fontSize: 13, color: AppColors.mutedForeground),
-                );
+                return const Text('No events submitted from the app yet.', style: Ex.lede);
               }
               return Column(
                 children: [
                   for (final e in list.take(12))
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      decoration: const BoxDecoration(
+                        border: Border(bottom: BorderSide(color: Color(0x1FFFFFFF))),
+                      ),
                       child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  e.title,
-                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-                                ),
+                                Text(e.title, style: Ex.cardTitle),
                                 const SizedBox(height: 2),
                                 Text(
                                   [
@@ -488,14 +597,22 @@ class _ProfileSubmittedEventsSection extends StatelessWidget {
                                     if (e.isPublished && e.date != null) formatEventDate(e.date),
                                     if (e.createdAt != null) 'Submitted ${formatRelativeTime(e.createdAt!)}',
                                   ].where((s) => s.isNotEmpty).join(' · '),
-                                  style: const TextStyle(fontSize: 12, color: AppColors.mutedForeground),
+                                  style: Ex.meta,
                                 ),
                               ],
                             ),
                           ),
                           TextButton(
+                            style: TextButton.styleFrom(foregroundColor: Ex.gold),
                             onPressed: () => context.push('/events/${e.id}'),
-                            child: const Text('View'),
+                            child: const Text(
+                              'View',
+                              style: TextStyle(
+                                fontFamily: Cosmic.fontFamily,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
                         ],
                       ),

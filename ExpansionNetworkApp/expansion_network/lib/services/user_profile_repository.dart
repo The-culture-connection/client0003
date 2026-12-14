@@ -54,6 +54,28 @@ class UserProfileRepository {
     return snap.data();
   }
 
+  /// Sign-up's only profile write: the name, on the user doc and the Auth
+  /// display name. Merged, so it never clobbers fields the session callable
+  /// writes at the same time. Onboarding reads these back instead of asking.
+  Future<void> saveSignUpName({
+    required String firstName,
+    required String lastName,
+  }) async {
+    final user = _auth.currentUser;
+    if (user == null) throw StateError('Not signed in');
+    await _users.doc(user.uid).set(
+      <String, dynamic>{
+        'uid': user.uid,
+        'email': user.email ?? '',
+        'first_name': firstName.trim(),
+        'last_name': lastName.trim(),
+        'updated_at': FieldValue.serverTimestamp(),
+      },
+      SetOptions(merge: true),
+    );
+    await user.updateDisplayName('${firstName.trim()} ${lastName.trim()}'.trim());
+  }
+
   /// First + last name from `users/{uid}` (falls back to [profileDisplayName] / Member).
   Future<String> getDisplayNameForUser(String uid) async {
     final d = await getUserDoc(uid);

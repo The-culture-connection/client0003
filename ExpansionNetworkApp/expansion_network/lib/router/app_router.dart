@@ -115,7 +115,7 @@ GoRouter createAppRouter(AuthController auth) {
       /// pending; it consumes the stash itself on the way out.
       String postAuthDestination() {
         if (auth.welcomeIntroPending) return '/welcome-intro';
-        return PendingDeepLink.instance.consume() ?? '/mortarverse';
+        return PendingDeepLink.instance.consume() ?? auth.expansionEntryRoute;
       }
 
       if (auth.loading) {
@@ -135,7 +135,13 @@ GoRouter createAppRouter(AuthController auth) {
         // Onboarding (the shared profile questionnaire) applies to every
         // signed-in account, regardless of Expansion access — see
         // AuthController._applySessionForUser's NO_EXPANSION_ACCESS branch.
-        if (auth.needsExpansionOnboarding == true) return '/onboarding';
+        //
+        // Sign-up order is account → invite code → onboarding, so an account
+        // without Expansion access sees the code screen first (see
+        // [AuthController.inviteCodeStepPending]).
+        if (auth.needsExpansionOnboarding == true) {
+          return auth.inviteCodeStepPending ? '/expansion/enter-code' : '/onboarding';
+        }
         // A restored session lands here on every cold start, so the intro is
         // gated on the flag rather than played unconditionally. (New profiles
         // reach it from the last onboarding step instead.) The intro screen
@@ -168,8 +174,13 @@ GoRouter createAppRouter(AuthController auth) {
       final needsOnboarding = auth.needsExpansionOnboarding == true;
       final doneOnboarding = auth.needsExpansionOnboarding == false;
 
-      if (loggedIn && needsOnboarding && !loc.startsWith('/onboarding') && loc != '/welcome-intro') {
-        return '/onboarding';
+      if (loggedIn && needsOnboarding && loc != '/welcome-intro') {
+        // The invite-code step comes before onboarding and is the only place
+        // a pending account may be; once it is done or skipped, onboarding is.
+        if (auth.inviteCodeStepPending) {
+          return loc == '/expansion/enter-code' ? null : '/expansion/enter-code';
+        }
+        if (!loc.startsWith('/onboarding')) return '/onboarding';
       }
       if (loggedIn && doneOnboarding && publicAuth) {
         return postAuthDestination();

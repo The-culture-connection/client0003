@@ -71,6 +71,36 @@ class AuthController extends ChangeNotifier {
   /// meaningful when this is true.
   bool get hasExpansionAccess => _hasExpansionAccess;
 
+  /// Where the app opens after sign-in: straight into the Expansion app, or
+  /// its invite-code screen for accounts without access yet. The Mortarverse
+  /// chooser is one tap back from either — and is where someone who chose
+  /// "I don't have a code" this session lands, so they are not asked again.
+  String get expansionEntryRoute {
+    if (_hasExpansionAccess) return '/home';
+    return _inviteCodeSkipped ? '/mortarverse' : '/expansion/enter-code';
+  }
+
+  /// Sign-up order is account → invite code → onboarding. True while a new
+  /// account without Expansion access still has to see the code screen before
+  /// onboarding. Accounts already eligible by email skip it, and so does
+  /// anyone who tapped "I don't have a code" this session.
+  bool get inviteCodeStepPending =>
+      _user != null &&
+      _needsExpansionOnboarding == true &&
+      !_hasExpansionAccess &&
+      !_inviteCodeSkipped;
+
+  /// "I don't have a code": continue to onboarding, then the Mortarverse.
+  /// In memory only, so a later sign-in offers the code screen again.
+  bool _inviteCodeSkipped = false;
+
+  bool get inviteCodeSkipped => _inviteCodeSkipped;
+
+  void skipInviteCode() {
+    _inviteCodeSkipped = true;
+    notifyListeners();
+  }
+
   List<String> get expansionOnboardingRoles =>
       List<String>.unmodifiable(_expansionOnboardingRoles ?? const <String>[]);
 
@@ -111,6 +141,7 @@ class AuthController extends ChangeNotifier {
     if (user == null) {
       _iosSessionSettleUid = null;
       _welcomeIntroPending = false;
+      _inviteCodeSkipped = false;
       // A deep link stashed before sign-out belongs to that session. Resuming
       // it into whoever signs in next would send a new account to a ticket
       // flow they never asked for.

@@ -8,13 +8,14 @@ import 'package:go_router/go_router.dart';
 import '../analytics/expansion_analytics.dart';
 import '../models/group_thread_firestore.dart';
 import '../services/group_thread_repository.dart';
-import '../theme/app_theme.dart';
+import '../theme/cosmic.dart';
+import '../theme/expansion_board.dart';
 import '../utils/content_action_guard.dart';
-import '../widgets/page_header.dart';
-import '../theme/cosmic_content.dart';
 
 /// Groups discovery: subreddit-style communities in `groups_mobile`, then threads inside each group.
 /// Layout: **Your groups** → **Featured communities** → **Explore** (everyone else).
+///
+/// Styled after Claude Design "Current app style" › AppGroups.dc.html.
 class GroupsScreen extends StatefulWidget {
   const GroupsScreen({super.key});
 
@@ -73,209 +74,354 @@ class _GroupsScreenState extends State<GroupsScreen> {
     return copy.take(2).toList();
   }
 
+  Future<void> _onCreateCommunity() async {
+    unawaited(
+      ExpansionAnalytics.log('groups_create_community_clicked', sourceScreen: 'groups_directory'),
+    );
+    if (await blockContentActionIfSuspended(context, blockedSurfaceEvent: 'groups_create_blocked_suspended')) {
+      return;
+    }
+    if (mounted) context.push('/groups/create');
+  }
+
   @override
   Widget build(BuildContext context) {
     final uid = FirebaseAuth.instance.currentUser?.uid;
 
     return Scaffold(
-      body: StreamBuilder<List<FsGroup>>(
-        stream: _repo.watchGroups(),
-        builder: (context, snap) {
-          if (snap.hasError) {
-            if (!_groupsStreamErrorLogged) {
-              _groupsStreamErrorLogged = true;
-              final err = snap.error!;
-              SchedulerBinding.instance.addPostFrameCallback((_) {
-                unawaited(
-                  ExpansionAnalytics.log(
-                    'groups_stream_error',
-                    sourceScreen: 'groups_directory',
-                    extra: ExpansionAnalytics.errorExtras(err, code: 'watch_groups'),
-                  ),
-                );
-              });
-            }
-            return Center(child: Text('Could not load groups.\n${snap.error}', textAlign: TextAlign.center));
-          }
-          final all = snap.data ?? [];
-          final filtered = _filter(all, _search.text);
-          final yours = filtered.where((g) => g.isMember(uid)).toList();
-          final featured = _topTwoByActivity(filtered);
-          // Explore: groups you have not joined (all other discoverable communities).
-          final explore = filtered.where((g) => !g.isMember(uid)).toList();
-
-          return CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(
-                child: PageHeader(
-                  title: 'Groups',
-                  subtitle: 'Communities like subreddits — posts inside each group are threads. Featured shows the two most active groups.',
-                  // Shifted clear of the shell's "back to the MORTARVERSE"
-                  // button, which [ExpansionShell] floats at top:8/right:8 over
-                  // every tab — without this the two controls sit on top of
-                  // each other and only the exit button is tappable.
-                  trailing: Padding(
-                    padding: const EdgeInsets.only(right: 48),
-                    child: IconButton(
-                    tooltip: 'Create community',
-                    onPressed: () async {
-                      unawaited(
-                        ExpansionAnalytics.log('groups_create_community_clicked', sourceScreen: 'groups_directory'),
-                      );
-                      if (await blockContentActionIfSuspended(context, blockedSurfaceEvent: 'groups_create_blocked_suspended')) {
-                        return;
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        children: [
+          const ExRedPlanet(),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Title row — `padding:62px 20px 0` in the 390×844 artboard; the
+              // shell's SafeArea already clears the status bar, so 18 here.
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Ex.gutter, 18, Ex.gutter, 0),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    const Expanded(child: Text('Groups', style: Ex.screenTitle)),
+                    _OutlineChipButton(
+                      label: 'Start a group',
+                      tooltip: 'Create community',
+                      onTap: _onCreateCommunity,
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: StreamBuilder<List<FsGroup>>(
+                  stream: _repo.watchGroups(),
+                  builder: (context, snap) {
+                    if (snap.hasError) {
+                      if (!_groupsStreamErrorLogged) {
+                        _groupsStreamErrorLogged = true;
+                        final err = snap.error!;
+                        SchedulerBinding.instance.addPostFrameCallback((_) {
+                          unawaited(
+                            ExpansionAnalytics.log(
+                              'groups_stream_error',
+                              sourceScreen: 'groups_directory',
+                              extra: ExpansionAnalytics.errorExtras(err, code: 'watch_groups'),
+                            ),
+                          );
+                        });
                       }
-                      if (context.mounted) context.push('/groups/create');
-                    },
-                    icon: const Icon(Icons.add_circle_outline, color: AppColors.primary),
-                    ),
-                  ),
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                sliver: SliverToBoxAdapter(
-                  child: TextField(
-                    controller: _search,
-                    onChanged: (_) => setState(() {}),
-                    decoration: InputDecoration(
-                      hintText: 'Search groups…',
-                      prefixIcon: const Icon(Icons.search, color: AppColors.mutedForeground),
-                      filled: true,
-                      fillColor: AppColors.inputBackground,
-                      border: OutlineInputBorder(
-                        borderRadius: Cosmic.chipRadius,
-                        borderSide: const BorderSide(color: AppColors.border),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              if (snap.connectionState == ConnectionState.waiting && all.isEmpty)
-                const SliverFillRemaining(
-                  child: Center(child: CircularProgressIndicator(color: AppColors.primary)),
-                )
-              else ...[
-                // --- Your groups ---
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                    child: Text(
-                      'Your groups',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.foreground,
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: Ex.gutter),
+                          child: Text(
+                            'Could not load groups.\n${snap.error}',
+                            textAlign: TextAlign.center,
+                            style: Ex.meta,
                           ),
-                    ),
-                  ),
-                ),
-                if (yours.isEmpty)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Text(
-                        uid == null
-                            ? 'Sign in to join communities.'
-                            : 'You have not joined any yet. Explore below or create one with +.',
-                        style: const TextStyle(color: AppColors.mutedForeground, fontSize: 13),
-                      ),
-                    ),
-                  )
-                else
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                    sliver: SliverList(
-                      delegate: SliverChildBuilderDelegate(
-                        (context, i) => Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: _GroupListCard(group: yours[i], uid: uid, joined: true),
                         ),
-                        childCount: yours.length,
-                      ),
-                    ),
-                  ),
+                      );
+                    }
+                    final all = snap.data ?? [];
+                    final filtered = _filter(all, _search.text);
+                    final yours = filtered.where((g) => g.isMember(uid)).toList();
+                    final featured = _topTwoByActivity(filtered);
+                    // Explore: groups you have not joined (all other discoverable communities).
+                    final explore = filtered.where((g) => !g.isMember(uid)).toList();
 
-                // --- Featured communities ---
-                if (featured.isNotEmpty) ...[
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                      child: Row(
-                        children: [
-                          Icon(Icons.star_rounded, color: AppColors.primary, size: 22),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Featured communities',
-                            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.foreground,
+                    return CustomScrollView(
+                      slivers: [
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(Ex.gutter, 22, Ex.gutter, 0),
+                          sliver: SliverToBoxAdapter(
+                            child: _SearchField(
+                              controller: _search,
+                              onChanged: (_) => setState(() {}),
+                            ),
+                          ),
+                        ),
+                        if (snap.connectionState == ConnectionState.waiting && all.isEmpty)
+                          const SliverFillRemaining(
+                            child: Center(child: CircularProgressIndicator(color: Ex.red)),
+                          )
+                        else ...[
+                          // --- Your groups ---
+                          const SliverToBoxAdapter(
+                            child: _SectionLabel('Your groups', top: 26),
+                          ),
+                          if (yours.isEmpty)
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(Ex.gutter, 12, Ex.gutter, 0),
+                                child: Text(
+                                  uid == null
+                                      ? 'Sign in to join communities.'
+                                      : 'You have not joined any yet. Explore below or start one.',
+                                  style: Ex.meta,
                                 ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  SliverToBoxAdapter(
-                    child: SizedBox(
-                      height: 176,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                        itemCount: featured.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 12),
-                        itemBuilder: (context, i) => _FeaturedCard(group: featured[i], uid: uid),
-                      ),
-                    ),
-                  ),
-                ],
+                              ),
+                            )
+                          else
+                            SliverToBoxAdapter(
+                              child: _TileCarousel(groups: yours, uid: uid),
+                            ),
 
-                // --- Explore ---
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                    child: Text(
-                      'Explore',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.foreground,
+                          // --- Featured communities ---
+                          if (featured.isNotEmpty) ...[
+                            const SliverToBoxAdapter(
+                              child: _SectionLabel('Featured communities', top: 30),
+                            ),
+                            SliverToBoxAdapter(
+                              child: _TileCarousel(groups: featured, uid: uid),
+                            ),
+                          ],
+
+                          // --- Explore ---
+                          const SliverToBoxAdapter(
+                            child: _SectionLabel('Explore', top: 30),
                           ),
-                    ),
-                  ),
+                          if (explore.isEmpty)
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(Ex.gutter, 12, Ex.gutter, 0),
+                                child: Text(
+                                  filtered.isEmpty
+                                      ? 'No communities match your search.'
+                                      : 'You’re in every community here.',
+                                  style: Ex.meta,
+                                ),
+                              ),
+                            )
+                          else
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(Ex.gutter, 4, Ex.gutter, 0),
+                              sliver: SliverList(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, i) => _ExploreRow(group: explore[i], index: i),
+                                  childCount: explore.length,
+                                ),
+                              ),
+                            ),
+                        ],
+                        const SliverToBoxAdapter(child: SizedBox(height: 30)),
+                      ],
+                    );
+                  },
                 ),
-                if (explore.isEmpty)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
-                      child: Text(
-                        filtered.isEmpty ? 'No communities match your search.' : 'You’re in every community here.',
-                        style: const TextStyle(color: AppColors.mutedForeground, fontSize: 13),
-                      ),
-                    ),
-                  )
-                else
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
-                    sliver: SliverList(
-                      delegate: SliverChildBuilderDelegate(
-                        (context, i) => Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: _GroupListCard(group: explore[i], uid: uid, joined: false),
-                        ),
-                        childCount: explore.length,
-                      ),
-                    ),
-                  ),
-              ],
+              ),
             ],
-          );
-        },
+          ),
+        ],
       ),
     );
   }
 }
 
-class _FeaturedCard extends StatelessWidget {
-  const _FeaturedCard({required this.group, required this.uid});
+/// `rgba(255,255,255,.85)` — section labels.
+const Color _labelColor = Color(0xD9FFFFFF);
+
+/// `rgba(255,255,255,.12)` — list-row divider.
+const Color _rowRule = Color(0x1FFFFFFF);
+
+/// `rgba(255,255,255,.4)` — picture-slot placeholder text.
+const Color _slotText = Color(0x66FFFFFF);
+
+/// 11/600, .24em, uppercase, `.85` white.
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text, {required this.top});
+
+  final String text;
+  final double top;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(Ex.gutter, top, Ex.gutter, 0),
+      child: Text(
+        text.toUpperCase(),
+        style: const TextStyle(
+          fontFamily: Cosmic.fontFamily,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 2.64,
+          color: _labelColor,
+        ),
+      ),
+    );
+  }
+}
+
+/// The 36px outlined "Start a group" pill (12/500, .08em, uppercase).
+class _OutlineChipButton extends StatelessWidget {
+  const _OutlineChipButton({required this.label, required this.onTap, this.tooltip});
+
+  final String label;
+  final VoidCallback onTap;
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final pill = SizedBox(
+      height: 36,
+      child: Material(
+        color: Colors.transparent,
+        shape: const StadiumBorder(side: BorderSide(color: Colors.white)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Center(
+              widthFactor: 1,
+              child: Text(label.toUpperCase(), style: Ex.pill.copyWith(color: Colors.white)),
+            ),
+          ),
+        ),
+      ),
+    );
+    return tooltip == null ? pill : Tooltip(message: tooltip!, child: pill);
+  }
+}
+
+/// Underline search field in the board's field vocabulary (16/500 text,
+/// 1.5px `.26` underline), with a live `onChanged` for filtering.
+class _SearchField extends StatelessWidget {
+  const _SearchField({required this.controller, required this.onChanged});
+
+  final TextEditingController controller;
+  final ValueChanged<String> onChanged;
+
+  static const _line = UnderlineInputBorder(
+    borderSide: BorderSide(color: Ex.hairline, width: 1.5),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: controller,
+      onChanged: onChanged,
+      cursorColor: Ex.gold,
+      textInputAction: TextInputAction.search,
+      style: const TextStyle(
+        fontFamily: Cosmic.fontFamily,
+        fontSize: 16,
+        fontWeight: FontWeight.w500,
+        color: Colors.white,
+      ),
+      decoration: const InputDecoration(
+        hintText: 'Search groups…',
+        hintStyle: TextStyle(
+          fontFamily: Cosmic.fontFamily,
+          fontSize: 16,
+          fontWeight: FontWeight.w500,
+          color: Color(0x59FFFFFF),
+        ),
+        prefixIcon: Icon(Icons.search, size: 20, color: Ex.muted),
+        prefixIconConstraints: BoxConstraints(minWidth: 30, minHeight: 20),
+        filled: false,
+        isDense: true,
+        contentPadding: EdgeInsets.symmetric(vertical: 12),
+        border: _line,
+        enabledBorder: _line,
+        focusedBorder: UnderlineInputBorder(
+          borderSide: BorderSide(color: Colors.white, width: 1.5),
+        ),
+      ),
+    );
+  }
+}
+
+/// Group photo (or the empty `.06` slot with the group's initial).
+class _GroupPhoto extends StatelessWidget {
+  const _GroupPhoto({required this.group, required this.size, this.fill});
+
+  final FsGroup group;
+  final double size;
+
+  /// Solid placeholder colour (Explore rows); defaults to the `.06` slot.
+  final Color? fill;
+
+  @override
+  Widget build(BuildContext context) {
+    final url = group.imageUrl;
+    final initial = Text(
+      group.name.isNotEmpty ? group.name[0].toUpperCase() : '?',
+      style: TextStyle(
+        fontFamily: Cosmic.fontFamily,
+        fontSize: size >= 100 ? 28 : 18,
+        fontWeight: FontWeight.w600,
+        color: fill == null ? _slotText : Colors.black,
+      ),
+    );
+    final placeholder = Container(
+      width: size,
+      height: size,
+      color: fill ?? Ex.slot,
+      alignment: Alignment.center,
+      child: initial,
+    );
+    return ClipRRect(
+      borderRadius: Ex.cardRadius,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: url == null || url.isEmpty
+            ? placeholder
+            : Image.network(
+                url,
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => placeholder,
+              ),
+      ),
+    );
+  }
+}
+
+/// Horizontal strip of 150px group tiles (AppGroups "Your groups").
+class _TileCarousel extends StatelessWidget {
+  const _TileCarousel({required this.groups, required this.uid});
+
+  final List<FsGroup> groups;
+  final String? uid;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 12 + 150 + 8 + 34 + 3 + 36,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(Ex.gutter, 12, Ex.gutter, 0),
+        itemCount: groups.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 12),
+        itemBuilder: (context, i) => _GroupTile(group: groups[i], uid: uid),
+      ),
+    );
+  }
+}
+
+class _GroupTile extends StatelessWidget {
+  const _GroupTile({required this.group, required this.uid});
 
   final FsGroup group;
   final String? uid;
@@ -284,117 +430,41 @@ class _FeaturedCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final joined = group.isMember(uid);
     final threads = group.threadCount;
+    final snippet = (group.lastActivitySnippet ?? '').trim();
+    final category = (group.category ?? '').trim();
+    final counts = '${group.memberCount} members · ${threads != null ? '$threads threads' : 'Threads'}';
+    final privateNote = !joined && group.isPrivateCommunity ? ' · Private' : '';
     return InkWell(
       onTap: () => context.push('/groups/${group.id}'),
-      borderRadius: Cosmic.chipRadius,
-      child: Container(
-        width: 228,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: AppColors.glassFill,
-          borderRadius: Cosmic.chipRadius,
-          border: Border.all(color: AppColors.border),
-        ),
+      borderRadius: Ex.cardRadius,
+      child: SizedBox(
+        width: 150,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.2),
-                    borderRadius: Cosmic.chipRadius,
-                  ),
-                  child: Icon(Icons.groups_rounded, color: AppColors.primary, size: 22),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              group.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
-                            ),
-                          ),
-                          if (group.looksActiveRecently)
-                            Container(
-                              margin: const EdgeInsets.only(left: 4),
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: AppColors.primary.withValues(alpha: 0.18),
-                                borderRadius: Cosmic.chipRadius,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.fiber_manual_record, size: 8, color: AppColors.primary),
-                                  const SizedBox(width: 4),
-                                  const Text('Active', style: TextStyle(fontSize: 10, color: AppColors.primary)),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                      if (group.category != null && group.category!.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          group.category!,
-                          style: const TextStyle(fontSize: 11, color: AppColors.primary),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const Spacer(),
-            Row(
-              children: [
-                const Icon(Icons.people_outline, size: 14, color: AppColors.mutedForeground),
-                Text(' ${group.memberCount}', style: const TextStyle(fontSize: 11, color: AppColors.mutedForeground)),
-                const SizedBox(width: 12),
-                const Icon(Icons.forum_outlined, size: 14, color: AppColors.mutedForeground),
-                Text(
-                  threads != null ? ' $threads' : ' —',
-                  style: const TextStyle(fontSize: 11, color: AppColors.mutedForeground),
-                ),
-              ],
-            ),
-            if (group.lastActivitySnippet != null && group.lastActivitySnippet!.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text(
-                group.lastActivitySnippet!,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 10, color: AppColors.mutedForeground, height: 1.25),
-              ),
-            ],
+            _GroupPhoto(group: group, size: 150),
             const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerRight,
-              child: Text(
-                joined
-                    ? 'View'
-                    : group.isPrivateCommunity
-                        ? 'Private'
-                        : 'Join',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: group.isPrivateCommunity && !joined
-                      ? AppColors.mutedForeground
-                      : AppColors.primary,
-                  fontWeight: FontWeight.w500,
-                ),
+            Text(
+              group.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Ex.cardTitle.copyWith(height: 1.2),
+            ),
+            const SizedBox(height: 3),
+            if (group.looksActiveRecently)
+              const ExEyebrow('Active')
+            else if (category.isNotEmpty)
+              Text(
+                category.toUpperCase(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Ex.eyebrow,
               ),
+            Text(
+              snippet.isNotEmpty ? snippet : '$counts$privateNote',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Ex.meta.copyWith(fontSize: 11),
             ),
           ],
         ),
@@ -403,131 +473,99 @@ class _FeaturedCard extends StatelessWidget {
   }
 }
 
-class _GroupListCard extends StatelessWidget {
-  const _GroupListCard({required this.group, required this.uid, required this.joined});
+/// "Suggested for you" row: 52px tile, name + meta, 36px pill.
+class _ExploreRow extends StatelessWidget {
+  const _ExploreRow({required this.group, required this.index});
 
   final FsGroup group;
-  final String? uid;
-  final bool joined;
+  final int index;
 
   @override
   Widget build(BuildContext context) {
     final threads = group.threadCount;
+    final category = (group.category ?? '').trim();
+    final snippet = (group.lastActivitySnippet ?? '').trim();
+    final meta = [
+      '${group.memberCount} members',
+      threads != null ? '$threads threads' : 'Threads',
+      if (category.isNotEmpty) category,
+    ].join(' · ');
+    void open() => context.push('/groups/${group.id}');
     return InkWell(
-      onTap: () => context.push('/groups/${group.id}'),
-      borderRadius: Cosmic.chipRadius,
+      onTap: open,
       child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: AppColors.glassFill,
-          borderRadius: Cosmic.chipRadius,
-          border: Border.all(color: AppColors.border),
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: _rowRule)),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.15),
-                    borderRadius: Cosmic.chipRadius,
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    group.name.isNotEmpty ? group.name[0].toUpperCase() : '?',
-                    style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.primary),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        group.name,
-                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
-                      ),
-                      if (group.category != null && group.category!.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: AppColors.primary.withValues(alpha: 0.1),
-                            borderRadius: Cosmic.chipRadius,
-                          ),
-                          child: Text(
-                            group.category!,
-                            style: const TextStyle(fontSize: 11, color: AppColors.primary),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                if (joined)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: AppColors.primary,
-                      borderRadius: Cosmic.chipRadius,
-                    ),
-                    child: const Text('Joined', style: TextStyle(fontSize: 11, color: AppColors.onPrimary)),
-                  )
-                else if (group.isPrivateCommunity)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: AppColors.secondary,
-                      borderRadius: Cosmic.chipRadius,
-                      border: Border.all(color: AppColors.border),
-                    ),
-                    child: const Text(
-                      'Private',
-                      style: TextStyle(fontSize: 11, color: AppColors.mutedForeground),
-                    ),
-                  ),
-                const Icon(Icons.chevron_right, color: AppColors.mutedForeground),
-              ],
+            _GroupPhoto(
+              group: group,
+              size: 52,
+              fill: index.isEven ? Ex.teal : Ex.pink,
             ),
-            if (group.lastActivitySnippet != null && group.lastActivitySnippet!.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Row(
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Padding(
-                    padding: EdgeInsets.only(top: 2),
-                    child: Icon(Icons.schedule, size: 14, color: AppColors.mutedForeground),
+                  Text(
+                    group.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Ex.cardTitle,
                   ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      group.lastActivitySnippet!,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, color: AppColors.mutedForeground),
-                    ),
-                  ),
+                  const SizedBox(height: 2),
+                  Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ex.meta),
+                  if (snippet.isNotEmpty)
+                    Text(snippet, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ex.meta),
                 ],
               ),
-            ],
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                const Icon(Icons.people_outline, size: 16, color: AppColors.mutedForeground),
-                Text(' ${group.memberCount} members', style: const TextStyle(color: AppColors.mutedForeground, fontSize: 13)),
-                const SizedBox(width: 16),
-                const Icon(Icons.forum_outlined, size: 16, color: AppColors.mutedForeground),
-                Text(
-                  threads != null ? ' $threads threads' : ' Threads',
-                  style: const TextStyle(color: AppColors.mutedForeground, fontSize: 13),
-                ),
-              ],
             ),
+            const SizedBox(width: 12),
+            // Same affordance the featured card's "Join" / "Private" label had:
+            // opens the group, where the join request lives.
+            if (group.isPrivateCommunity)
+              _RowPill(label: 'Private', onTap: open, filled: false)
+            else
+              _RowPill(label: 'View', onTap: open, filled: true),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RowPill extends StatelessWidget {
+  const _RowPill({required this.label, required this.onTap, required this.filled});
+
+  final String label;
+  final VoidCallback onTap;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 36,
+      child: Material(
+        color: filled ? Ex.red : Colors.transparent,
+        shape: StadiumBorder(
+          side: filled ? BorderSide.none : const BorderSide(color: Color(0xFF4A4A4A)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                label.toUpperCase(),
+                style: Ex.pill.copyWith(color: filled ? Colors.white : Ex.muted),
+              ),
+            ),
+          ),
         ),
       ),
     );

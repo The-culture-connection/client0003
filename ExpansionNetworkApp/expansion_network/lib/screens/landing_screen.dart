@@ -6,9 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../analytics/expansion_analytics.dart';
 import '../auth/auth_controller.dart';
-import '../mortarverse/widgets/glow_pill_button.dart';
-import '../mortarverse/widgets/torn_panel.dart';
-import '../theme/app_theme.dart';
+import '../theme/expansion_board.dart';
 
 class LandingScreen extends StatefulWidget {
   const LandingScreen({super.key});
@@ -68,99 +66,50 @@ class _LandingScreenState extends State<LandingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Stack(
+    // Same frame and parts as AppSignIn, so the landing → sign-in step
+    // doesn't change look.
+    return ExAuthScaffold(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Column(
-            children: [
-              Expanded(
-                child: SafeArea(
-                  bottom: false,
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text(
-                            'MORTARVERSE',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontFamily: 'ArchivoBlack',
-                              color: AppColors.foreground,
-                              fontSize: 30,
-                              letterSpacing: 3,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            'MORTAR Alumni Network\nConnect with alumni. Grow your network.',
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                  color: AppColors.mutedForeground,
-                                  height: 1.6,
-                                ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              TornPanel(
-                seed: 5,
-                child: SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 30, 24, 20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // Mockup bottom strip: SIGN IN | SIGN UP as glow pills.
-                        Row(
-                          children: [
-                            Expanded(
-                              child: GlowPillButton(
-                                label: 'Sign in',
-                                onPressed: () {
-                                  unawaited(
-                                    ExpansionAnalytics.log('landing_sign_in_clicked', sourceScreen: 'landing'),
-                                  );
-                                  context.push('/auth/sign-in');
-                                },
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: GlowPillButton(
-                                label: 'Sign up',
-                                filled: true,
-                                onPressed: () {
-                                  unawaited(
-                                    ExpansionAnalytics.log('landing_sign_up_clicked', sourceScreen: 'landing'),
-                                  );
-                                  context.push('/auth/sign-up');
-                                },
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        TextButton(
-                          onPressed: () {
-                            unawaited(
-                              ExpansionAnalytics.log('landing_claim_invite_clicked', sourceScreen: 'landing'),
-                            );
-                            context.push('/auth/claim');
-                          },
-                          child: const Text('Have an Expansion Network invite code?'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
+          const Text('MORTARVERSE', style: Ex.wordmark),
+          const SizedBox(height: 40),
+          const Text('Welcome to the MORTARVERSE', style: Ex.authTitle),
+          const SizedBox(height: 12),
+          const Text(
+            'MORTAR Alumni Network. Connect with alumni. Grow your network.',
+            style: Ex.lede,
+          ),
+          const SizedBox(height: 40),
+          ExPill(
+            label: 'Sign in',
+            onPressed: () {
+              unawaited(
+                ExpansionAnalytics.log('landing_sign_in_clicked', sourceScreen: 'landing'),
+              );
+              context.push('/auth/sign-in');
+            },
+          ),
+          const SizedBox(height: 10),
+          ExPill(
+            label: 'Create an account',
+            kind: ExPillKind.outline,
+            onPressed: () {
+              unawaited(
+                ExpansionAnalytics.log('landing_sign_up_clicked', sourceScreen: 'landing'),
+              );
+              context.push('/auth/sign-up');
+            },
+          ),
+          const SizedBox(height: 16),
+          ExTextLink(
+            label: 'Have an Expansion Network invite code?',
+            onTap: () {
+              unawaited(
+                ExpansionAnalytics.log('landing_claim_invite_clicked', sourceScreen: 'landing'),
+              );
+              context.push('/auth/claim');
+            },
           ),
         ],
       ),

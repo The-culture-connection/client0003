@@ -9,9 +9,8 @@ import '../analytics/expansion_analytics.dart';
 import '../conference/current_conference_holder.dart';
 import '../services/conference_matches_repository.dart';
 import '../services/dm_repository.dart';
-import '../theme/app_theme.dart';
-import '../theme/cosmic_content.dart';
-import '../widgets/page_header.dart';
+import '../theme/cosmic.dart';
+import '../theme/expansion_board.dart';
 import '../widgets/user_profile_modal.dart';
 
 /// The people you've matched with in conference networking.
@@ -128,103 +127,176 @@ class _MatchesScreenState extends State<MatchesScreen> {
   @override
   Widget build(BuildContext context) {
     final notTalked = _matches.where((m) => !_hasTalked(m)).toList();
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
+    // Claude Design "Current app style" › AppMatches.dc.html vocabulary.
     return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            PageHeader(
-              title: 'Matches',
-              subtitle: 'People you\'ve connected with in the Networking Zone.',
-              leading: IconButton(
-                icon: const Icon(Icons.arrow_back, color: AppColors.mutedForeground),
-                tooltip: 'Back',
-                onPressed: _back,
-              ),
-            ),
-            Expanded(
-              child: RefreshIndicator(
-                color: AppColors.primary,
-                onRefresh: _load,
-                child: _loading
-                    ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
-                    : ListView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: const EdgeInsets.fromLTRB(
-                            Cosmic.gutter, 16, Cosmic.gutter, 80),
-                        children: [
-                          if (_error != null) _errorBanner(_error!),
-                          _likedYouTeaser(),
-                          const SizedBox(height: 20),
-                          if (_matches.isEmpty && _error == null)
-                            _emptyState()
-                          else ...[
-                            if (notTalked.isNotEmpty) ...[
-                              _sectionHeader('Haven\'t talked yet',
-                                  'Say hello before the moment passes.'),
-                              for (final m in notTalked) _matchRow(m, talked: false),
-                              const SizedBox(height: 16),
-                            ],
-                            _sectionHeader('Your matches',
-                                'Everyone you\'ve mutually connected with.'),
-                            for (final m in _matches) _matchRow(m, talked: _hasTalked(m)),
-                          ],
-                        ],
-                      ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _sectionHeader(String title, String subtitle) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      backgroundColor: Colors.transparent,
+      body: Stack(
         children: [
-          Text(title,
-              style: const TextStyle(
-                  fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.foreground)),
-          const SizedBox(height: 2),
-          Text(subtitle,
-              style: const TextStyle(fontSize: 12, color: AppColors.mutedForeground)),
+          const ExRedPlanet(),
+          SafeArea(
+            bottom: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: ExBackButton(onTap: _back),
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 6, 20, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Matches', style: Ex.screenTitle),
+                      SizedBox(height: 8),
+                      Text(
+                        'People you\'ve connected with in the Networking Zone.',
+                        style: Ex.meta,
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: RefreshIndicator(
+                    color: Ex.red,
+                    onRefresh: _load,
+                    child: _loading
+                        ? const Center(child: CircularProgressIndicator(color: Ex.red))
+                        : ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: EdgeInsets.fromLTRB(20, 18, 20, 30 + bottomInset),
+                            children: [
+                              if (_error != null) _errorBanner(_error!),
+                              _likedYouTeaser(),
+                              const SizedBox(height: 28),
+                              if (_matches.isEmpty && _error == null)
+                                _emptyState()
+                              else ...[
+                                if (notTalked.isNotEmpty) ...[
+                                  _sectionHeader('Haven\'t talked yet',
+                                      'Say hello before the moment passes.'),
+                                  for (final m in notTalked) _matchRow(m, talked: false),
+                                  const SizedBox(height: 28),
+                                ],
+                                _sectionHeader('Your matches',
+                                    'Everyone you\'ve mutually connected with.'),
+                                for (final m in _matches) _matchRow(m, talked: _hasTalked(m)),
+                              ],
+                            ],
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
 
+  /// AppExplore section label: 11/600, .24em, uppercase, white .85.
+  static const _sectionLabel = TextStyle(
+    fontFamily: Cosmic.fontFamily,
+    fontSize: 11,
+    fontWeight: FontWeight.w600,
+    letterSpacing: 2.64,
+    color: Color(0xD9FFFFFF),
+  );
+
+  Widget _sectionHeader(String title, String subtitle) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title.toUpperCase(), style: _sectionLabel),
+          const SizedBox(height: 6),
+          Text(subtitle, style: Ex.meta),
+        ],
+      ),
+    );
+  }
+
+  /// AppMatches list row: 56px photo, 14/700 name, 12px muted line, 1px rule.
   Widget _matchRow(MutualMatch m, {required bool talked}) {
     final preview = [
       if (m.profession.isNotEmpty) m.profession,
       if (m.reason != null) m.reason!,
     ].join(' · ');
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: CosmicPersonRow(
-        name: m.displayName,
-        preview: preview.isEmpty ? 'Matched at ${m.conferenceName}' : preview,
-        imageUrl: m.photoUrl.isEmpty ? null : m.photoUrl,
-        onAvatarTap: () => showUserProfileModal(context, userId: m.partnerUid),
-        onTap: () => _openChat(m, source: talked ? 'match_row' : 'not_talked_row'),
-        trailing: talked
-            ? const Icon(Icons.chevron_right, color: AppColors.mutedForeground)
-            : FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: AppColors.onPrimary,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  shape: RoundedRectangleBorder(borderRadius: Cosmic.chipRadius),
-                ),
-                onPressed: () => _openChat(m, source: 'say_hello_button'),
-                child: const Text('Say hello',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+    final name = m.displayName.trim();
+    final hasPhoto = m.photoUrl.isNotEmpty;
+    return InkWell(
+      onTap: () => _openChat(m, source: talked ? 'match_row' : 'not_talked_row'),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: Ex.rule)),
+        ),
+        child: Row(
+          children: [
+            GestureDetector(
+              onTap: () => showUserProfileModal(context, userId: m.partnerUid),
+              child: CircleAvatar(
+                radius: 28,
+                backgroundColor: Ex.slot,
+                backgroundImage: hasPhoto ? NetworkImage(m.photoUrl) : null,
+                onBackgroundImageError: hasPhoto ? (_, __) {} : null,
+                child: hasPhoto
+                    ? null
+                    : Text(
+                        name.isEmpty ? '?' : name[0].toUpperCase(),
+                        style: const TextStyle(
+                          fontFamily: Cosmic.fontFamily,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
               ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    m.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontFamily: Cosmic.fontFamily,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    preview.isEmpty ? 'Matched at ${m.conferenceName}' : preview,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Ex.meta,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            if (talked)
+              const Icon(Icons.chevron_right_rounded, color: Ex.muted)
+            else
+              ExPill(
+                label: 'Say hello',
+                height: 40,
+                expand: false,
+                onPressed: () => _openChat(m, source: 'say_hello_button'),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -235,32 +307,27 @@ class _MatchesScreenState extends State<MatchesScreen> {
   /// swipe flow is built around. This explains that instead.
   Widget _likedYouTeaser() {
     final canSwipe = CurrentConferenceHolder.instance.isOpenForEntry;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.glassFill,
-        borderRadius: Cosmic.chipRadius,
-        border: Border.all(color: AppColors.border),
-      ),
+    return ExGlassCard(
       child: Row(
         children: [
-          const Icon(Icons.lock_outline_rounded, size: 20, color: AppColors.mutedForeground),
+          const Icon(Icons.lock_outline_rounded, size: 20, color: Ex.muted),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
               canSwipe
                   ? 'Who liked you stays secret until it\'s mutual — keep swiping in the Networking Zone to reveal your next match.'
                   : 'Who liked you stays secret until it\'s mutual. New matches appear here as soon as you both connect.',
-              style: const TextStyle(
-                  fontSize: 12, color: AppColors.mutedForeground, height: 1.4),
+              style: Ex.meta,
             ),
           ),
           if (canSwipe) ...[
-            const SizedBox(width: 8),
-            TextButton(
+            const SizedBox(width: 10),
+            ExPill(
+              label: 'Swipe',
+              kind: ExPillKind.outline,
+              height: 40,
+              expand: false,
               onPressed: () => context.push('/conference/network'),
-              style: TextButton.styleFrom(foregroundColor: AppColors.primary),
-              child: const Text('Swipe', style: TextStyle(fontWeight: FontWeight.w700)),
             ),
           ],
         ],
@@ -274,26 +341,20 @@ class _MatchesScreenState extends State<MatchesScreen> {
       padding: const EdgeInsets.symmetric(vertical: 40),
       child: Column(
         children: [
-          const Icon(Icons.favorite_outline_rounded, size: 44, color: AppColors.mutedForeground),
+          const Icon(Icons.favorite_outline_rounded, size: 44, color: Ex.muted),
           const SizedBox(height: 14),
-          const Text('No matches yet',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.foreground)),
+          Text('No matches yet', style: Ex.cardTitle.copyWith(fontSize: 16)),
           const SizedBox(height: 6),
           const Text(
             'When you and another attendee both swipe right in the Networking Zone, they\'ll show up here.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: AppColors.mutedForeground, height: 1.4),
+            style: Ex.lede,
           ),
           if (canSwipe) ...[
             const SizedBox(height: 18),
-            FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: AppColors.onPrimary,
-              ),
+            ExPill(
+              label: 'Start swiping',
               onPressed: () => context.push('/conference/network'),
-              icon: const Icon(Icons.favorite_rounded, size: 18),
-              label: const Text('Start swiping'),
             ),
           ],
         ],
@@ -304,15 +365,9 @@ class _MatchesScreenState extends State<MatchesScreen> {
   Widget _errorBanner(String message) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
-      child: Container(
+      child: ExGlassCard(
         padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: AppColors.glassFill,
-          borderRadius: Cosmic.chipRadius,
-          border: Border.all(color: AppColors.border),
-        ),
-        child: Text(message,
-            style: const TextStyle(fontSize: 12, color: AppColors.mutedForeground)),
+        child: Text(message, style: Ex.meta),
       ),
     );
   }

@@ -270,7 +270,7 @@ class _WelcomeMortarverseIntroScreenState extends State<WelcomeMortarverseIntroS
     // where that journey resumes. Without this the intro would swallow the
     // link and land a first-time user on the chooser instead of the thing they
     // scanned.
-    context.go(PendingDeepLink.instance.consume() ?? '/mortarverse');
+    context.go(PendingDeepLink.instance.consume() ?? auth.expansionEntryRoute);
   }
 
   @override

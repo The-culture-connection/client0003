@@ -111,6 +111,7 @@ flutter:
     - assets/welcome_mortarverse.gif
     - assets/conference/shop_storefront.png
     - assets/planets/
+    - assets/textures/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

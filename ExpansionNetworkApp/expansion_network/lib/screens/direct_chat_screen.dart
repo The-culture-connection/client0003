@@ -9,10 +9,10 @@ import '../analytics/expansion_analytics.dart';
 import '../models/dm_message.dart';
 import '../services/dm_repository.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/app_theme.dart';
+import '../theme/cosmic.dart';
+import '../theme/expansion_board.dart';
 import '../widgets/messaging_attachment_preview.dart';
-import '../widgets/poster_profile_avatar.dart';
-import '../theme/cosmic_content.dart';
+import '../widgets/user_profile_modal.dart';
 
 class DirectChatScreen extends StatefulWidget {
   const DirectChatScreen({
@@ -43,7 +43,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
   bool _messagesStreamErrorLogged = false;
   /// Firestore-backed display name for initials when Auth has no display name / photo.
   String? _cachedMeDisplayHint;
-  /// Partner's display name for incoming message avatars (`PosterProfileAvatar` initials).
+  /// Partner's display name for incoming message avatars ([_PersonDisc] initials).
   String? _cachedPartnerDisplayHint;
 
   @override
@@ -93,7 +93,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     super.dispose();
   }
 
-  /// Text used to derive initials on [PosterProfileAvatar] when the signed-in user has no photo.
+  /// Text used to derive initials on [_PersonDisc] when the signed-in user has no photo.
   String _displayHintForSignedInUser() {
     final u = FirebaseAuth.instance.currentUser;
     if (u == null) return 'Member';
@@ -208,9 +208,10 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     final current = m.reactions[me];
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppColors.card,
+      backgroundColor: Colors.black,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(Ex.radius)),
+        side: BorderSide(color: Ex.rule),
       ),
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -229,11 +230,9 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: emoji == current
-                          ? AppColors.primary.withValues(alpha: 0.25)
-                          : Colors.transparent,
+                      color: emoji == current ? Ex.red.withValues(alpha: 0.25) : Colors.transparent,
                       border: Border.all(
-                        color: emoji == current ? AppColors.primary : Colors.transparent,
+                        color: emoji == current ? Ex.red : Colors.transparent,
                       ),
                     ),
                     child: Text(emoji, style: const TextStyle(fontSize: 28)),
@@ -268,15 +267,15 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: AppColors.card,
-                  borderRadius: BorderRadius.circular(12),
+                  color: Ex.slot,
+                  borderRadius: BorderRadius.circular(999),
                   border: Border.all(
-                    color: entry.key == myEmoji ? AppColors.primary : AppColors.border,
+                    color: entry.key == myEmoji ? Ex.red : Ex.hairline,
                   ),
                 ),
                 child: Text(
                   entry.value > 1 ? '${entry.key} ${entry.value}' : entry.key,
-                  style: const TextStyle(fontSize: 12, color: AppColors.foreground),
+                  style: const TextStyle(fontSize: 12, color: Colors.white),
                 ),
               ),
             ),
@@ -285,254 +284,411 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     );
   }
 
+  /// Bubble time stamp in the design's short form (`12m`, `1h`, `Mon`, `Dec 9`).
+  static String _shortTime(DateTime d) {
+    final diff = DateTime.now().difference(d);
+    if (diff.inMinutes < 1) return 'now';
+    if (diff.inHours < 1) return '${diff.inMinutes}m';
+    if (diff.inDays < 1) return '${diff.inHours}h';
+    if (diff.inDays < 7) {
+      const w = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      return w[d.weekday - 1];
+    }
+    const mo = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${mo[d.month - 1]} ${d.day}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final me = FirebaseAuth.instance.currentUser?.uid;
     if (me == null) {
-      return const Scaffold(body: Center(child: Text('Sign in to chat.')));
+      return const Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Center(child: Text('Sign in to chat.', style: Ex.lede)),
+      );
     }
     final threadId = dmThreadIdForUsers(me, widget.userId);
 
+    // Claude Design "Current app style" › AppDirectChat.dc.html.
     return Scaffold(
-      body: Column(
+      backgroundColor: Colors.transparent,
+      body: Stack(
         children: [
-          Material(
-            color: AppColors.glassFill,
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back, color: AppColors.mutedForeground),
-                      tooltip: 'Back',
-                      // A push notification or match flow can land here with no
-                      // stack to pop ("stuck in the direct messenger") — fall
-                      // back to the messages inbox.
-                      onPressed: () => context.canPop()
-                          ? context.pop()
-                          : context.go('/commons/messages'),
-                    ),
-                    FutureBuilder<String>(
-                      future: _users.getDisplayNameForUser(widget.userId),
-                      builder: (context, snap) {
-                        final name = snap.data ?? 'Member';
-                        return Expanded(
-                          child: Row(
-                            children: [
-                              PosterProfileAvatar(
-                                userId: widget.userId,
-                                radius: 20,
-                                displayNameHint: name,
+          const ExRedPlanet(),
+          Column(
+            children: [
+              // Header: back chevron, 36px disc, 15/700 name + 11px meta,
+              // over a 1px `.2` rule.
+              Container(
+                decoration: const BoxDecoration(
+                  border: Border(bottom: BorderSide(color: Ex.rule)),
+                ),
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 8, 14, 12),
+                    child: Row(
+                      children: [
+                        ExBackButton(
+                          // A push notification or match flow can land here with no
+                          // stack to pop ("stuck in the direct messenger") — fall
+                          // back to the messages inbox.
+                          onTap: () => context.canPop()
+                              ? context.pop()
+                              : context.go('/commons/messages'),
+                        ),
+                        const SizedBox(width: 6),
+                        FutureBuilder<String>(
+                          future: _users.getDisplayNameForUser(widget.userId),
+                          builder: (context, snap) {
+                            final name = snap.data ?? 'Member';
+                            return Expanded(
+                              child: Row(
+                                children: [
+                                  _PersonDisc(
+                                    userId: widget.userId,
+                                    size: 36,
+                                    displayNameHint: name,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontFamily: Cosmic.fontFamily,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                        const Text(
+                                          'Direct message',
+                                          style: TextStyle(
+                                            fontFamily: Cosmic.fontFamily,
+                                            fontSize: 11,
+                                            color: Ex.muted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-                                    const Text('Direct message', style: TextStyle(fontSize: 11, color: AppColors.mutedForeground)),
-                                  ],
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (_pendingAttachType != null &&
+                  _pendingAttachId != null &&
+                  ['job', 'skill', 'event'].contains(_pendingAttachType))
+                Container(
+                  decoration: const BoxDecoration(
+                    color: Ex.slot,
+                    border: Border(bottom: BorderSide(color: Ex.rule)),
+                  ),
+                  padding: const EdgeInsets.fromLTRB(Ex.gutter, 8, 12, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'This message will include the card below.',
+                              style: Ex.meta,
+                            ),
+                          ),
+                          TextButton(
+                            style: TextButton.styleFrom(foregroundColor: Ex.gold),
+                            onPressed: () => setState(() {
+                              _pendingAttachType = null;
+                              _pendingAttachId = null;
+                            }),
+                            child: const Text(
+                              'Remove',
+                              style: TextStyle(
+                                fontFamily: Cosmic.fontFamily,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      MessagingAttachmentPreview(
+                        attachmentType: _pendingAttachType!,
+                        attachmentId: _pendingAttachId!,
+                        compact: true,
+                      ),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: StreamBuilder<List<DmMessage>>(
+                  stream: _dm.watchMessages(threadId),
+                  builder: (context, snap) {
+                    if (snap.hasError) {
+                      if (!_messagesStreamErrorLogged) {
+                        _messagesStreamErrorLogged = true;
+                        final err = snap.error!;
+                        SchedulerBinding.instance.addPostFrameCallback((_) {
+                          unawaited(
+                            ExpansionAnalytics.log(
+                              'direct_chat_messages_stream_error',
+                              entityId: widget.userId,
+                              sourceScreen: 'direct_chat',
+                              extra: ExpansionAnalytics.errorExtras(err, code: 'watch_messages'),
+                            ),
+                          );
+                        });
+                      }
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text('${snap.error}', textAlign: TextAlign.center, style: Ex.lede),
+                        ),
+                      );
+                    }
+                    final list = snap.data ?? [];
+                    if (list.isEmpty && snap.connectionState == ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator(color: Ex.red));
+                    }
+                    return ListView.builder(
+                      padding: const EdgeInsets.symmetric(horizontal: Ex.gutter, vertical: 16),
+                      itemCount: list.length,
+                      itemBuilder: (context, index) {
+                        final m = list[index];
+                        final mine = m.senderId == me;
+                        // Time under the last bubble of a run from one sender.
+                        final endsRun = index == list.length - 1 ||
+                            list[index + 1].senderId != m.senderId;
+                        final stamp = endsRun && m.createdAt != null ? _shortTime(m.createdAt!) : null;
+                        final maxBubble = MediaQuery.sizeOf(context).width * 0.78;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Row(
+                            mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (!mine) ...[
+                                _PersonDisc(
+                                  userId: widget.userId,
+                                  size: 28,
+                                  displayNameHint: _cachedPartnerDisplayHint ?? 'Member',
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              Flexible(
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(maxWidth: maxBubble),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                                    children: [
+                                      if (m.attachmentType != null &&
+                                          m.attachmentId != null &&
+                                          ['job', 'skill', 'event'].contains(m.attachmentType))
+                                        Padding(
+                                          padding: const EdgeInsets.only(bottom: 8),
+                                          child: MessagingAttachmentPreview(
+                                            attachmentType: m.attachmentType!,
+                                            attachmentId: m.attachmentId!,
+                                            compact: true,
+                                          ),
+                                        ),
+                                      GestureDetector(
+                                        onLongPress: () => _showReactionPicker(threadId, m, me),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                          decoration: BoxDecoration(
+                                            color: mine ? Ex.red : Ex.slot,
+                                            // Design: 999px. 20px is a full pill on one
+                                            // line and stays legible when text wraps.
+                                            borderRadius: BorderRadius.circular(20),
+                                          ),
+                                          child: Text(
+                                            m.text,
+                                            style: TextStyle(
+                                              fontFamily: Cosmic.fontFamily,
+                                              fontSize: 14,
+                                              height: 1.45,
+                                              fontWeight: mine ? FontWeight.w500 : FontWeight.w400,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      if (m.reactions.isNotEmpty)
+                                        _reactionChips(threadId, m, me, mine: mine),
+                                      if (stamp != null)
+                                        Padding(
+                                          padding: const EdgeInsets.only(top: 4),
+                                          child: Text(
+                                            stamp,
+                                            style: const TextStyle(
+                                              fontFamily: Cosmic.fontFamily,
+                                              fontSize: 10,
+                                              color: Ex.faint,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
                                 ),
                               ),
+                              if (mine) ...[
+                                const SizedBox(width: 8),
+                                _PersonDisc(
+                                  userId: me,
+                                  size: 28,
+                                  displayNameHint: _cachedMeDisplayHint ?? _displayHintForSignedInUser(),
+                                ),
+                              ],
                             ],
                           ),
                         );
                       },
-                    ),
-                  ],
+                    );
+                  },
                 ),
               ),
-            ),
-          ),
-          const Divider(height: 1, color: AppColors.border),
-          if (_pendingAttachType != null &&
-              _pendingAttachId != null &&
-              ['job', 'skill', 'event'].contains(_pendingAttachType))
-            Material(
-              color: AppColors.secondary,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+              // Composer: 50px pill, `.26` hairline, 38px red send disc.
+              SafeArea(
+                top: false,
+                minimum: const EdgeInsets.only(bottom: 8),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(Ex.gutter, 0, Ex.gutter, 8),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 50),
+                    padding: const EdgeInsets.fromLTRB(14, 0, 6, 0),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(25),
+                      border: Border.all(color: Ex.hairline),
+                    ),
+                    child: Row(
                       children: [
-                        const Expanded(
-                          child: Text(
-                            'This message will include the card below.',
-                            style: TextStyle(fontSize: 12, color: AppColors.mutedForeground),
+                        Expanded(
+                          child: TextField(
+                            controller: _controller,
+                            cursorColor: Ex.gold,
+                            style: const TextStyle(
+                              fontFamily: Cosmic.fontFamily,
+                              fontSize: 14,
+                              color: Colors.white,
+                            ),
+                            decoration: InputDecoration(
+                              hintText: 'Type a message…',
+                              hintStyle: const TextStyle(
+                                fontFamily: Cosmic.fontFamily,
+                                fontSize: 14,
+                                color: Ex.faint,
+                              ),
+                              filled: false,
+                              isDense: true,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                            ),
+                            minLines: 1,
+                            maxLines: 4,
+                            textInputAction: TextInputAction.send,
+                            onSubmitted: (_) => _send(),
                           ),
                         ),
-                        TextButton(
-                          onPressed: () => setState(() {
-                            _pendingAttachType = null;
-                            _pendingAttachId = null;
-                          }),
-                          child: const Text('Remove'),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 38,
+                          height: 38,
+                          child: Material(
+                            color: Ex.red,
+                            shape: const CircleBorder(),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: _sending ? null : _send,
+                              child: Center(
+                                child: _sending
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                      )
+                                    : const Icon(
+                                        Icons.arrow_forward_rounded,
+                                        size: 18,
+                                        color: Colors.white,
+                                        semanticLabel: 'Send',
+                                      ),
+                              ),
+                            ),
+                          ),
                         ),
                       ],
                     ),
-                    MessagingAttachmentPreview(
-                      attachmentType: _pendingAttachType!,
-                      attachmentId: _pendingAttachId!,
-                      compact: true,
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          Expanded(
-            child: StreamBuilder<List<DmMessage>>(
-              stream: _dm.watchMessages(threadId),
-              builder: (context, snap) {
-                if (snap.hasError) {
-                  if (!_messagesStreamErrorLogged) {
-                    _messagesStreamErrorLogged = true;
-                    final err = snap.error!;
-                    SchedulerBinding.instance.addPostFrameCallback((_) {
-                      unawaited(
-                        ExpansionAnalytics.log(
-                          'direct_chat_messages_stream_error',
-                          entityId: widget.userId,
-                          sourceScreen: 'direct_chat',
-                          extra: ExpansionAnalytics.errorExtras(err, code: 'watch_messages'),
-                        ),
-                      );
-                    });
-                  }
-                  return Center(child: Text('${snap.error}', textAlign: TextAlign.center));
-                }
-                final list = snap.data ?? [];
-                if (list.isEmpty && snap.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator(color: AppColors.primary));
-                }
-                return ListView.builder(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: list.length,
-                  itemBuilder: (context, index) {
-                    final m = list[index];
-                    final mine = m.senderId == me;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Row(
-                        mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (!mine) ...[
-                            PosterProfileAvatar(
-                              userId: widget.userId,
-                              radius: 16,
-                              displayNameHint: _cachedPartnerDisplayHint ?? 'Member',
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                          Flexible(
-                            child: Column(
-                              crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                              children: [
-                                if (m.attachmentType != null &&
-                                    m.attachmentId != null &&
-                                    ['job', 'skill', 'event'].contains(m.attachmentType))
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 8),
-                                    child: MessagingAttachmentPreview(
-                                      attachmentType: m.attachmentType!,
-                                      attachmentId: m.attachmentId!,
-                                      compact: true,
-                                    ),
-                                  ),
-                                GestureDetector(
-                                  onLongPress: () => _showReactionPicker(threadId, m, me),
-                                  child: Container(
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: mine ? AppColors.primary : AppColors.card,
-                                      borderRadius: Cosmic.chipRadius.copyWith(
-                                        bottomRight: mine ? const Radius.circular(4) : null,
-                                        bottomLeft: !mine ? const Radius.circular(4) : null,
-                                      ),
-                                      border: mine ? null : Border.all(color: AppColors.border),
-                                    ),
-                                    child: Text(
-                                      m.text,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        color: mine ? AppColors.onPrimary : AppColors.foreground,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                if (m.reactions.isNotEmpty)
-                                  _reactionChips(threadId, m, me, mine: mine),
-                              ],
-                            ),
-                          ),
-                          if (mine) ...[
-                            const SizedBox(width: 8),
-                            PosterProfileAvatar(
-                              userId: me,
-                              radius: 16,
-                              displayNameHint: _cachedMeDisplayHint ?? _displayHintForSignedInUser(),
-                            ),
-                          ],
-                        ],
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-          Material(
-            color: AppColors.glassFill,
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _controller,
-                        decoration: InputDecoration(
-                          hintText: 'Type a message…',
-                          filled: true,
-                          fillColor: AppColors.background,
-                          border: OutlineInputBorder(
-                            borderRadius: Cosmic.chipRadius,
-                            borderSide: const BorderSide(color: AppColors.border),
-                          ),
-                        ),
-                        minLines: 1,
-                        maxLines: 4,
-                        textInputAction: TextInputAction.send,
-                        onSubmitted: (_) => _send(),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        shape: const CircleBorder(),
-                        padding: const EdgeInsets.all(12),
-                        backgroundColor: AppColors.primary,
-                      ),
-                      onPressed: _sending ? null : _send,
-                      child: _sending
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.onPrimary),
-                            )
-                          : const Icon(Icons.send, color: AppColors.onPrimary),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// The design's initials disc (pink, black 13/600 initials). Tapping opens the
+/// person's profile modal, as the avatar here always has.
+class _PersonDisc extends StatelessWidget {
+  const _PersonDisc({required this.userId, required this.size, this.displayNameHint});
+
+  final String userId;
+  final double size;
+  final String? displayNameHint;
+
+  static String _initials(String? name) {
+    if (name == null || name.trim().isEmpty) return '?';
+    final parts = name.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    if (parts.length >= 2) {
+      return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+    }
+    return parts.first.length >= 2
+        ? parts.first.substring(0, 2).toUpperCase()
+        : parts.first[0].toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Ex.pink,
+      shape: const CircleBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: userId.isEmpty ? null : () => showUserProfileModal(context, userId: userId),
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: Center(
+            child: Text(
+              _initials(displayNameHint),
+              style: TextStyle(
+                fontFamily: Cosmic.fontFamily,
+                fontSize: size >= 36 ? 13 : 11,
+                fontWeight: FontWeight.w600,
+                color: Colors.black,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

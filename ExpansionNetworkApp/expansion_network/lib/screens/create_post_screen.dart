@@ -11,9 +11,9 @@ import '../analytics/expansion_analytics.dart';
 import '../router/feed_post_navigation.dart';
 import '../services/feed_posts_repository.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/app_theme.dart';
+import '../theme/cosmic.dart';
+import '../theme/expansion_board.dart';
 import '../utils/content_action_guard.dart';
-import '../theme/cosmic_content.dart';
 
 /// Create a community feed post: description and optional image (no separate title/category in UI).
 class CreatePostScreen extends StatefulWidget {
@@ -187,104 +187,107 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
   String? _s(dynamic v) => v is String && v.trim().isNotEmpty ? v.trim() : null;
 
+
   @override
   Widget build(BuildContext context) {
+    // Claude Design "Current app style" › AppCreatePost.dc.html.
     return Scaffold(
-      body: Column(
+      backgroundColor: Colors.transparent,
+      body: Stack(
         children: [
-          Material(
-            color: Color(0xE6000000),
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back),
-                      tooltip: 'Back',
-                      onPressed: _saving
-                          ? null
-                          : () => context.canPop() ? context.pop() : context.go('/home'),
-                    ),
-                    Expanded(
-                      child: Text(
-                        'New post',
-                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w500),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          const Divider(height: 1, color: AppColors.border),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(24),
+          const ExRedPlanet(),
+          SafeArea(
+            bottom: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'Description',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _details,
-                  decoration: const InputDecoration(
-                    hintText: 'What would you like to share?',
-                    alignLabelWithHint: true,
-                    border: OutlineInputBorder(),
-                  ),
-                  maxLines: 8,
-                  minLines: 4,
-                  enabled: !_saving,
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  'Photo',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 8),
-                if (_pickedImage == null)
-                  OutlinedButton.icon(
-                    onPressed: _saving ? null : _pickImage,
-                    icon: const Icon(Icons.add_photo_alternate_outlined),
-                    label: const Text('Add image'),
-                  )
-                else
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Row(
                     children: [
-                      ClipRRect(
-                        borderRadius: Cosmic.chipRadius,
-                        child: _pickedPreviewBytes != null
-                            ? Image.memory(_pickedPreviewBytes!, fit: BoxFit.cover)
-                            : const SizedBox(
-                                height: 200,
-                                child: Center(child: CircularProgressIndicator(color: AppColors.primary)),
-                              ),
+                      SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          tooltip: 'Back',
+                          icon: const Icon(Icons.close, size: 22, color: Colors.white),
+                          onPressed: _saving
+                              ? null
+                              : () => context.canPop() ? context.pop() : context.go('/home'),
+                        ),
                       ),
-                      TextButton.icon(
-                        onPressed: _saving ? null : _clearImage,
-                        icon: const Icon(Icons.delete_outline),
-                        label: const Text('Remove image'),
+                      const Spacer(),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: ExPill(
+                          label: 'Post',
+                          height: 36,
+                          expand: false,
+                          busy: _saving,
+                          onPressed: _saving ? null : _submit,
+                        ),
                       ),
                     ],
                   ),
-                const SizedBox(height: 24),
-                FilledButton(
-                  onPressed: _saving ? null : _submit,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    minimumSize: const Size(double.infinity, 48),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 40),
+                    children: [
+                      Text(
+                        'Post to the board',
+                        style: Ex.screenTitle.copyWith(fontSize: 27, letterSpacing: 0.27),
+                      ),
+                      const SizedBox(height: 22),
+                      Text('Details'.toUpperCase(), style: Ex.eyebrow.copyWith(color: Ex.muted)),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: _details,
+                        maxLines: 8,
+                        minLines: 3,
+                        enabled: !_saving,
+                        cursorColor: Ex.gold,
+                        style: _CP.input,
+                        decoration: InputDecoration(
+                          hintText: 'What would you like to share?',
+                          hintStyle: _CP.input.copyWith(color: const Color(0x59FFFFFF)),
+                          filled: false,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                          border: _CP.line,
+                          enabledBorder: _CP.line,
+                          disabledBorder: _CP.line,
+                          focusedBorder: const UnderlineInputBorder(
+                            borderSide: BorderSide(color: Colors.white, width: 1.5),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      if (_pickedImage == null)
+                        _PhotoSlot(onTap: _saving ? null : _pickImage)
+                      else
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            ClipRRect(
+                              borderRadius: Ex.cardRadius,
+                              child: _pickedPreviewBytes != null
+                                  ? Image.memory(_pickedPreviewBytes!, fit: BoxFit.cover)
+                                  : const SizedBox(
+                                      height: 200,
+                                      child: Center(child: CircularProgressIndicator(color: Colors.white)),
+                                    ),
+                            ),
+                            ExTextLink(
+                              label: 'Remove image',
+                              center: false,
+                              onTap: _clearImage,
+                            ),
+                          ],
+                        ),
+                    ],
                   ),
-                  child: _saving
-                      ? const SizedBox(
-                          height: 22,
-                          width: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.onPrimary),
-                        )
-                      : const Text('Publish'),
                 ),
               ],
             ),
@@ -293,4 +296,88 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       ),
     );
   }
+}
+
+abstract final class _CP {
+  /// Details textarea — 14px white.
+  static const TextStyle input = TextStyle(
+    fontFamily: Cosmic.fontFamily,
+    fontSize: 14,
+    color: Colors.white,
+  );
+
+  static const UnderlineInputBorder line = UnderlineInputBorder(
+    borderSide: BorderSide(color: Ex.hairline, width: 1.5),
+  );
+}
+
+/// "Add a photo" slot: 110px, 1px dashed `.26` stadium over the `.06` fill,
+/// 12/600 label at `.45`.
+class _PhotoSlot extends StatelessWidget {
+  const _PhotoSlot({required this.onTap});
+
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Add a photo',
+      child: Material(
+        color: Ex.slot,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: CustomPaint(
+            painter: const _DashedStadiumPainter(color: Ex.hairline),
+            child: const SizedBox(
+              height: 110,
+              width: double.infinity,
+              child: Center(
+                child: Text(
+                  'Add a photo',
+                  style: TextStyle(
+                    fontFamily: Cosmic.fontFamily,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Ex.faint,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DashedStadiumPainter extends CustomPainter {
+  const _DashedStadiumPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = (Offset.zero & size).deflate(0.5);
+    final path = Path()
+      ..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(rect.shortestSide / 2)));
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    const dash = 3.0;
+    const gap = 3.0;
+    for (final metric in path.computeMetrics()) {
+      var d = 0.0;
+      while (d < metric.length) {
+        canvas.drawPath(metric.extractPath(d, d + dash), paint);
+        d += dash + gap;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedStadiumPainter oldDelegate) => oldDelegate.color != color;
 }

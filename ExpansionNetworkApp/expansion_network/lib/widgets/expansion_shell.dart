@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../analytics/expansion_analytics.dart';
-import '../theme/cosmic_content.dart';
+import '../theme/expansion_board.dart';
 import 'badge_earned_session_listener.dart';
 import 'expansion_tour.dart';
 
@@ -17,7 +17,12 @@ class ExpansionShell extends StatefulWidget {
 
   /// Replays the guided tour from anywhere (e.g. a "How to use the app"
   /// entry on the Profile screen).
-  static void replayTour() => _ExpansionShellState._instance?._startTour();
+  static void replayTour() {
+    unawaited(
+      ExpansionAnalytics.log('expansion_tour_replayed', sourceScreen: 'main_shell'),
+    );
+    _ExpansionShellState._instance?._startTour();
+  }
 
   @override
   State<ExpansionShell> createState() => _ExpansionShellState();
@@ -117,70 +122,23 @@ class _ExpansionShellState extends State<ExpansionShell> {
 
   @override
   Widget build(BuildContext context) {
+    // Claude Design "Current app style" › AppMain.dc.html: the board owns its
+    // header ("‹ MORTARVERSE" + search / inbox / create / profile — see
+    // HomeScreen), and the tabs sit in a flat black bar, not a floating pill.
     return Scaffold(
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
-        child: Stack(
-          children: [
-            BadgeEarnedSessionListener(
-              child: widget.navigationShell,
-            ),
-            Positioned(
-              top: 8,
-              right: 8,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Standing replay of the hall walkthrough. The tour otherwise
-                  // auto-runs once per install, which leaves no way to see it
-                  // again — for testing, or for anyone who skipped it.
-                  Material(
-                    color: Colors.black.withValues(alpha: 0.55),
-                    shape: const CircleBorder(),
-                    child: IconButton(
-                      onPressed: () {
-                        unawaited(
-                          ExpansionAnalytics.log(
-                            'expansion_tour_replayed',
-                            sourceScreen: 'main_shell',
-                          ),
-                        );
-                        _startTour();
-                      },
-                      icon: const Icon(Icons.help_outline_rounded,
-                          color: Colors.white, size: 20),
-                      tooltip: 'How the Networking Hall works',
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Material(
-                    color: Colors.black.withValues(alpha: 0.55),
-                    shape: const CircleBorder(),
-                    child: IconButton(
-                      onPressed: () {
-                        unawaited(
-                          ExpansionAnalytics.log('expansion_exit_to_mortarverse_clicked', sourceScreen: 'main_shell'),
-                        );
-                        context.go('/mortarverse');
-                      },
-                      icon: const Icon(Icons.logout_rounded, color: Colors.white, size: 20),
-                      tooltip: 'Back to the MORTARVERSE',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+        child: BadgeEarnedSessionListener(
+          child: widget.navigationShell,
         ),
       ),
-      // The design's floating pill bar, not a docked Material NavigationBar.
-      extendBody: true,
-      bottomNavigationBar: CosmicBottomNav(
+      bottomNavigationBar: ExTabBar(
         index: widget.navigationShell.currentIndex,
         itemKeys: _iconKeys,
         items: [
           for (final d in _destinations)
-            CosmicNavItem(label: d.label, icon: d.selectedIcon),
+            ExTabItem(label: d.label, icon: d.icon, activeIcon: d.selectedIcon),
         ],
         onSelect: (i) {
           unawaited(
