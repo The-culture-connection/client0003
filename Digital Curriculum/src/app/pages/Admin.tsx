@@ -50,6 +50,7 @@ import {
   FlaskConical,
   Bug,
   Undo2,
+  Radio,
 } from "lucide-react";
 import { useAuth } from "../components/auth/AuthProvider";
 import {
@@ -146,6 +147,7 @@ import { sendEventRegistrantEmail } from "../lib/adminEmail";
 import { MobileModerationPanel } from "../components/admin/MobileModerationPanel";
 import { MobileAnalyticsSummariesPanel } from "../components/admin/MobileAnalyticsSummariesPanel";
 import { PushNotificationsPanel } from "../components/admin/PushNotificationsPanel";
+import { InAppEventsPanel } from "../components/admin/InAppEventsPanel";
 import { AccountDeletionRequestsPanel } from "../components/admin/AccountDeletionRequestsPanel";
 import { MortarInfoAdminPanel } from "../components/admin/MortarInfoAdminPanel";
 import { AnalyticsDashboardPanel } from "../components/admin/AnalyticsDashboardPanel";
@@ -1215,6 +1217,10 @@ export function AdminPage() {
           <TabsTrigger value="conferences">
             <Calendar className="w-4 h-4 mr-2" />
             Conferences
+          </TabsTrigger>
+          <TabsTrigger value="in-app-events">
+            <Radio className="w-4 h-4 mr-2" />
+            In-app events
           </TabsTrigger>
           <TabsTrigger value="beta-testing">
             <Bug className="w-4 h-4 mr-2" />
@@ -2400,6 +2406,11 @@ export function AdminPage() {
         {/* Conference Center — create/price conferences, active window, ticket codes */}
         <TabsContent value="conferences" className="space-y-6">
           <ConferencesPanel />
+        </TabsContent>
+
+        {/* In-app events — livestream + speed-networking breakouts (Expansion app) */}
+        <TabsContent value="in-app-events" className="space-y-6">
+          <InAppEventsPanel />
         </TabsContent>
 
         {/* Beta Testing — shake-to-report (Expansion mobile) + the standing

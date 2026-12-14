@@ -65,6 +65,7 @@ dependencies:
   # ^10 (not ^9): 9.x pins win32 ^5, which conflicts with share_plus ^13.
   package_info_plus: ^10.2.1
   flutter_svg: ^2.3.4
+  youtube_player_iframe: ^6.0.2
 
 dev_dependencies:
   flutter_test:

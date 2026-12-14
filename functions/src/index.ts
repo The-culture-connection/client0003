@@ -97,6 +97,7 @@ export { completeOnboarding } from "./callables/completeOnboarding";
 export { buildInitialMatches } from "./callables/buildInitialMatches";
 export { runExpansionUserMatching } from "./callables/runExpansionUserMatching";
 export { runConferenceUserMatching } from "./callables/runConferenceUserMatching";
+export { startAppEventBreakouts, endAppEventBreakouts, continueAppEventChat } from "./callables/appEvents";
 export { getCourseFile } from "./callables/getCourseFile";
 export { awardCourseModuleBadges } from "./callables/awardCourseModuleBadges";
 export { importPptxDeck } from "./callables/importPptxDeck";

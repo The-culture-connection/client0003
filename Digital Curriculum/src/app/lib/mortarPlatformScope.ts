@@ -22,6 +22,8 @@ export const ADMIN_PANEL_TAB_SCOPE: Record<AdminPanelTabSlug, MortarPlatformScop
   courses: "digital_curriculum",
   shop: "digital_curriculum",
   conferences: "both",
+  // Livestream + speed-networking breakouts run inside the Expansion app.
+  "in-app-events": "expansion_mobile",
   // Reports arrive from both the mobile app (shake) and this web app (widget).
   "beta-testing": "both",
 };

@@ -36,6 +36,7 @@ import {
   RefreshCw,
   Bug,
   BookText,
+  Radio,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { HelpCircle } from "lucide-react";
@@ -123,6 +124,16 @@ export function AdminCommandCenter() {
       iconColor: "text-amber-500",
       stats: "Tickets",
       scope: "both",
+    },
+    {
+      icon: Radio,
+      title: "In-app events",
+      description: "Livestream, chat moderation and speed-networking breakouts in the app",
+      href: adminPanelPath("in-app-events"),
+      gradient: "from-red-500/20 to-red-500/5",
+      iconColor: "text-red-500",
+      stats: "Live",
+      scope: "expansion_mobile",
     },
     {
       icon: UserCog,

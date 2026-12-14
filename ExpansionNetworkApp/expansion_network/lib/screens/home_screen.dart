@@ -8,11 +8,13 @@ import 'package:flutter/scheduler.dart';
 import 'package:go_router/go_router.dart';
 
 import '../analytics/expansion_analytics.dart';
+import '../models/app_event.dart';
 import '../models/explore_job.dart';
 import '../models/explore_skill_listing.dart';
 import '../models/feed_post.dart';
 import '../models/group_thread_firestore.dart';
 import '../models/mortar_info_post.dart';
+import '../services/app_event_repository.dart';
 import '../services/explore_listings_repository.dart';
 import '../services/feed_posts_repository.dart';
 import '../services/user_profile_repository.dart';
@@ -23,6 +25,7 @@ import '../utils/content_action_guard.dart';
 import '../utils/safe_launch_url.dart';
 import '../widgets/expansion_shell.dart';
 import '../widgets/mortar_info_feed_tile.dart' show mortarInfoRelativeTime;
+import 'app_event_screen.dart' show formatAppEventOpensShort;
 
 /// Square storefront for Mortar merch (opens in browser / in-app web view).
 const _kMortarShopUrl = 'https://brick-walnut-hills.square.site/s/shop';
@@ -70,6 +73,13 @@ class _HomeScreenState extends State<HomeScreen> {
   final _mortarStream = MortarInfoRepository().watchPublishedPosts(limit: 1);
   final _jobsStream = ExploreListingsRepository().watchJobs();
   final _skillsStream = ExploreListingsRepository().watchSkillListings();
+  final _appEventsStream = AppEventRepository().watchPublishedEvents();
+
+  /// The in-app event card: the soonest published event that hasn't ended.
+  AppEvent? _appEvent;
+
+  /// Flips the event card from locked to open when `opens_at` passes.
+  Timer? _appEventFlip;
 
   final _groups = _Live<List<FsGroup>>();
   final _posts = _Live<List<FeedPost>>();
@@ -89,6 +99,44 @@ class _HomeScreenState extends State<HomeScreen> {
     _watch(_mortarStream, _mortar, 'mortar_info_posts', 'mortar_info');
     _watch(_jobsStream, _jobs, 'explore_jobs_preview', 'explore_jobs');
     _watch(_skillsStream, _skills, 'explore_skills_preview', 'explore_skills');
+    var appEventErrorLogged = false;
+    _subs.add(
+      _appEventsStream.listen(
+        (events) {
+          if (!mounted) return;
+          AppEvent? next;
+          for (final e in events) {
+            if (e.phase != AppEventPhase.ended) {
+              next = e;
+              break;
+            }
+          }
+          setState(() => _appEvent = next);
+          _scheduleAppEventFlip();
+        },
+        onError: (Object e) {
+          // No card rather than an error card: the event is an extra.
+          if (!appEventErrorLogged) {
+            appEventErrorLogged = true;
+            _logStreamError('app_events', 'app_events', e);
+          }
+        },
+      ),
+    );
+  }
+
+  void _scheduleAppEventFlip() {
+    _appEventFlip?.cancel();
+    _appEventFlip = null;
+    final at = _appEvent?.opensAt;
+    if (at == null) return;
+    final wait = at.difference(DateTime.now());
+    // Browsers fire timeouts past ~24.8 days immediately, so far-off events
+    // wait for a later rebuild (any stream update re-schedules this).
+    if (wait.isNegative || wait > const Duration(days: 20)) return;
+    _appEventFlip = Timer(wait + const Duration(milliseconds: 500), () {
+      if (mounted) setState(() {});
+    });
   }
 
   void _watch<T>(Stream<T> stream, _Live<T> slot, String key, String code) {
@@ -116,6 +164,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _appEventFlip?.cancel();
     for (final s in _subs) {
       unawaited(s.cancel());
     }
@@ -269,6 +318,11 @@ class _HomeScreenState extends State<HomeScreen> {
             SliverToBoxAdapter(
               child: XrHScroll(
                 children: [
+                  if (_appEvent != null)
+                    _AppEventFeature(
+                      event: _appEvent!,
+                      onTap: () => context.push('/live/${_appEvent!.id}'),
+                    ),
                   _ForYouFeature(onTap: () => context.push('/matching')),
                   _MortarFeature(live: _mortar, onTap: () => context.push('/mortar-feed')),
                   _ShopFeature(onTap: _openShop),
@@ -508,6 +562,59 @@ const _forYouBg = RadialGradient(
   colors: [Color(0xBFE41A28), Color(0xE61E0608)],
   stops: [0, .7],
 );
+
+/// The next in-app event (livestream + speed networking) → `/live/<id>`.
+/// Locked (glass, lock icon, opening time) until `opens_at`; then "Live now"
+/// while streaming or in breakouts, "Join" while waiting to start.
+class _AppEventFeature extends StatelessWidget {
+  const _AppEventFeature({required this.event, required this.onTap});
+
+  final AppEvent event;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final open = event.isOpen(DateTime.now());
+    final opensAt = event.opensAt;
+    final Widget footer;
+    if (!open) {
+      footer = XrTag(
+        opensAt != null ? 'Opens ${formatAppEventOpensShort(opensAt)}' : 'Opening soon',
+        icon: 'lock',
+        compact: true,
+      );
+    } else if (event.phase == AppEventPhase.waiting) {
+      footer = XrPill(label: 'Join', small: true, kind: XrPillKind.white, onPressed: onTap);
+    } else {
+      footer = XrTag(
+        'Live now',
+        on: true,
+        compact: true,
+        leading: Container(
+          width: 6,
+          height: 6,
+          decoration: const BoxDecoration(
+            shape: BoxShape.circle,
+            color: Xr.alert,
+            boxShadow: [BoxShadow(color: Xr.alert, blurRadius: 8)],
+          ),
+        ),
+      );
+    }
+    return Semantics(
+      button: true,
+      label: open ? '${event.title}, in-app event' : '${event.title}, in-app event, locked',
+      child: XrFeatureCard(
+        kicker: 'In-app event',
+        kickerIcon: open ? 'bolt' : 'lock',
+        title: event.title,
+        background: open ? _forYouBg : Xr.chip,
+        footer: Align(alignment: Alignment.centerLeft, child: footer),
+        onTap: onTap,
+      ),
+    );
+  }
+}
 
 class _ForYouFeature extends StatelessWidget {
   const _ForYouFeature({required this.onTap});

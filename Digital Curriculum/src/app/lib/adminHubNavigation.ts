@@ -18,6 +18,7 @@ export const ADMIN_PANEL_TAB_SLUGS = [
   "courses",
   "shop",
   "conferences",
+  "in-app-events",
   "beta-testing",
 ] as const;
 

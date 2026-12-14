@@ -634,6 +634,73 @@ service cloud.firestore {
           && request.resource.data.author_id == resource.data.author_id);
     }
 
+    // ---- In-app events (livestream + speed-networking breakouts) ---------
+    // `app_events/{eventId}` is managed by admins from the portal (In-app
+    // events tab). Members can see a published event's card before it opens,
+    // but its chat, presence and rooms only unlock at `opens_at`. Breakout
+    // rooms are created and closed by Cloud Functions (appEvents.ts).
+    function appEventOpen(eventId) {
+      let ev = get(/databases/$(database)/documents/app_events/$(eventId)).data;
+      return isSignedIn()
+        && ev.status == 'published'
+        && request.time >= ev.opens_at;
+    }
+
+    function appEventRoomMember(eventId, roomId) {
+      return isSignedIn()
+        && request.auth.uid in get(/databases/$(database)/documents/app_events/$(eventId)/rooms/$(roomId)).data.participant_ids;
+    }
+
+    match /app_events/{eventId} {
+      allow read: if hasStaffClaim()
+        || (isSignedIn() && resource.data.status == 'published');
+      allow create, update, delete: if hasStaffClaim();
+    }
+
+    match /app_events/{eventId}/presence/{uid} {
+      allow read: if hasStaffClaim() || appEventOpen(eventId);
+      allow create, update: if appEventOpen(eventId)
+        && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'photo_url', 'joined_at', 'last_seen']);
+      allow delete: if hasStaffClaim() || (isSignedIn() && request.auth.uid == uid);
+    }
+
+    match /app_events/{eventId}/messages/{msgId} {
+      allow read: if hasStaffClaim() || appEventOpen(eventId);
+      allow create: if appEventOpen(eventId)
+        && callerNotContentSuspended()
+        && request.resource.data.sender_id == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 2000
+        && request.resource.data.keys().hasOnly(['sender_id', 'author_name', 'author_photo', 'text', 'created_at']);
+      allow update: if false;
+      // Moderation from the portal.
+      allow delete: if hasStaffClaim();
+    }
+
+    match /app_events/{eventId}/rooms/{roomId} {
+      // `list` is the app's `where('participant_ids', arrayContains: uid)`.
+      allow get: if hasStaffClaim() || (isSignedIn() && request.auth.uid in resource.data.participant_ids);
+      allow list: if hasStaffClaim() || request.auth.uid in resource.data.participant_ids;
+      allow write: if false;
+    }
+
+    match /app_events/{eventId}/rooms/{roomId}/messages/{msgId} {
+      allow read: if hasStaffClaim() || appEventRoomMember(eventId, roomId);
+      allow create: if appEventRoomMember(eventId, roomId)
+        && callerNotContentSuspended()
+        && get(/databases/$(database)/documents/app_events/$(eventId)/rooms/$(roomId)).data.status == 'open'
+        && request.resource.data.sender_id == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 2000
+        && request.resource.data.keys().hasOnly(['sender_id', 'text', 'created_at']);
+      allow update: if false;
+      allow delete: if hasStaffClaim();
+    }
+
     // --- Direct messages (1:1 threads) ---
     // Thread id is the two participant uids joined by '_' in sorted order ("a_b"), so the
     // caller is a participant iff their uid is the prefix ("uid_…") or suffix ("…_uid").

@@ -24,6 +24,8 @@ import '../conference/theme/conference_buttons.dart';
 import '../conference/widgets/conference_shell.dart';
 import '../mortarverse/screens/mortarverse_chooser_screen.dart';
 import '../screens/admin_events_screen.dart';
+import '../screens/app_event_breakout_screen.dart';
+import '../screens/app_event_screen.dart';
 import '../theme/expansion_redesign.dart' show XrBackBar;
 import '../widgets/expansion_back.dart';
 import '../widgets/user_profile_modal.dart' show MemberProfileScreen;
@@ -571,6 +573,21 @@ GoRouter createAppRouter(AuthController auth) {
           final id = state.pathParameters['eventId']!;
           return EventDetailScreen(eventId: id);
         },
+      ),
+      // In-app events: the livestream + chat, and its speed-networking
+      // breakout rooms (locked before the event's `opens_at`).
+      GoRoute(
+        parentNavigatorKey: _rootNavigatorKey,
+        path: '/live/:eventId',
+        builder: (context, state) => AppEventScreen(eventId: state.pathParameters['eventId']!),
+      ),
+      GoRoute(
+        parentNavigatorKey: _rootNavigatorKey,
+        path: '/live/:eventId/room/:roomId',
+        builder: (context, state) => AppEventBreakoutScreen(
+          eventId: state.pathParameters['eventId']!,
+          roomId: state.pathParameters['roomId']!,
+        ),
       ),
       GoRoute(
         parentNavigatorKey: _rootNavigatorKey,
