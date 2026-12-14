@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -11,15 +10,15 @@ import '../profile/profile_utils.dart';
 import '../services/expansion_matching_repository.dart';
 import '../services/expansion_session_service.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/cosmic.dart';
-import '../theme/expansion_board.dart';
+import '../theme/expansion_redesign.dart';
+import '../utils/relative_time.dart';
 import '../widgets/user_profile_modal.dart';
 
-/// Smart Matching — runs **`runExpansionUserMatching`** and lists
+/// Smart Matching ("For You") — runs **`runExpansionUserMatching`** and lists
 /// `users/{uid}/expansion_matches`.
 ///
-/// Claude Design "Current app style" › AppMatches.dc.html: the top match is
-/// the pink feature card, the rest are hairline rows with a pink score.
+/// Expansion redesign mockup › `VIEWS.foryou` (grid of match cards) and
+/// `VIEWS.match` (the pushed match detail).
 class MatchingScreen extends StatefulWidget {
   const MatchingScreen({super.key});
 
@@ -48,31 +47,27 @@ class _MatchingScreenState extends State<MatchingScreen> {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext) => PopScope(
+      barrierColor: const Color(0x8C000000),
+      builder: (dialogContext) => const PopScope(
         canPop: false,
         child: Center(
           child: Padding(
-            padding: const EdgeInsets.all(32),
+            padding: EdgeInsets.all(32),
             child: Material(
-              color: Colors.black,
-              borderRadius: Ex.cardRadius,
-              child: const ExGlassCard(
+              type: MaterialType.transparency,
+              child: XrPanel(
+                glow: true,
                 padding: EdgeInsets.symmetric(horizontal: 28, vertical: 24),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    SizedBox(
-                      width: 40,
-                      height: 40,
-                      child: CircularProgressIndicator(strokeWidth: 3, color: Ex.red),
-                    ),
-                    SizedBox(height: 20),
-                    Text('Finding your matches…', style: Ex.cardTitle, textAlign: TextAlign.center),
+                    XrLoading(padding: EdgeInsets.only(bottom: 16)),
+                    Text('Finding your matches…', style: Xr.h2, textAlign: TextAlign.center),
                     SizedBox(height: 8),
                     Text(
                       'We compare skills, goals, and a bit of context across eligible members.',
                       textAlign: TextAlign.center,
-                      style: Ex.meta,
+                      style: Xr.bodyText,
                     ),
                   ],
                 ),
@@ -119,29 +114,49 @@ class _MatchingScreenState extends State<MatchingScreen> {
     }
   }
 
-  Widget _header(BuildContext context, String lede) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: ExBackButton(onTap: () => context.pop()),
-          ),
+  void _openMatch(ExpansionMatch m, {required bool canMessage}) {
+    unawaited(
+      ExpansionAnalytics.log(
+        'matching_match_profile_opened',
+        entityId: m.matchedUserId,
+        sourceScreen: 'matching',
+      ),
+    );
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _MatchDetailPage(
+          match: m,
+          users: _users,
+          canMessage: canMessage,
+          onMessage: () => _messageMatch(m),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Smart Matching', style: Ex.screenTitle),
-              const SizedBox(height: 8),
-              Text(lede, style: Ex.meta),
-            ],
-          ),
-        ),
-      ],
+      ),
+    );
+  }
+
+  void _messageMatch(ExpansionMatch m) {
+    unawaited(
+      ExpansionAnalytics.log(
+        'matching_match_message_clicked',
+        entityId: m.matchedUserId,
+        sourceScreen: 'matching',
+        attachmentType: 'dm',
+      ),
+    );
+    context.push('/messages/direct/${m.matchedUserId}');
+  }
+
+  Widget _backBar(BuildContext context, {bool withAction = true}) {
+    return XrBackBar(
+      title: 'For You',
+      onBack: () => context.pop(),
+      trailing: withAction
+          ? XrIconButton(
+              icon: 'spark',
+              tooltip: _busy ? 'Finding matches…' : 'Refresh my matches',
+              onTap: _busy ? null : _runMatching,
+            )
+          : null,
     );
   }
 
@@ -149,198 +164,125 @@ class _MatchingScreenState extends State<MatchingScreen> {
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
-      return Scaffold(
-        backgroundColor: Colors.transparent,
-        body: Stack(
+      return XrPage(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40),
           children: [
-            const ExRedPlanet(),
-            SafeArea(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _header(context, 'Sign in to run matching and see your matches.'),
-                ],
-              ),
-            ),
+            _backBar(context, withAction: false),
+            const XrEmpty('Sign in to run matching and see your matches.'),
           ],
         ),
       );
     }
 
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    return XrPage(
+      child: StreamBuilder<List<ExpansionMatch>>(
+        stream: _matchingRepo.watchMatches(user.uid),
+        builder: (context, snap) {
+          final matches = snap.data ?? [];
+          final loadingStream = snap.connectionState == ConnectionState.waiting && !snap.hasData;
+          final me = FirebaseAuth.instance.currentUser?.uid;
+          DateTime? updated;
+          for (final m in matches) {
+            final u = m.updatedAt;
+            if (u != null && (updated == null || u.isAfter(updated))) updated = u;
+          }
+          final n = matches.length;
+          final headline = n == 0
+              ? 'Find members who fit what you offer and what you need'
+              : '$n ${n == 1 ? 'member fits' : 'members fit'} what you offer and what you need';
 
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: Stack(
-        children: [
-          const ExRedPlanet(),
-          SafeArea(
-            bottom: false,
-            child: StreamBuilder<List<ExpansionMatch>>(
-              stream: _matchingRepo.watchMatches(user.uid),
-              builder: (context, snap) {
-                final matches = snap.data ?? [];
-                final loadingStream = snap.connectionState == ConnectionState.waiting && !snap.hasData;
-                final me = FirebaseAuth.instance.currentUser?.uid;
-
-                return CustomScrollView(
-                  slivers: [
-                    SliverToBoxAdapter(
-                      child: _header(
-                        context,
-                        'Profile-based suggestions from skills, goals, and light context',
-                      ),
+          return ListView(
+            padding: EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40 + MediaQuery.paddingOf(context).bottom),
+            children: [
+              _backBar(context),
+              XrPanel(
+                glow: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    XrEyebrow(
+                      updated == null ? 'Smart matching' : 'Smart matching · updated ${formatRelativeTime(updated).toLowerCase()}',
+                      dot: true,
                     ),
-                    SliverPadding(
-                      padding: EdgeInsets.fromLTRB(20, 18, 20, 30 + bottomInset),
-                      sliver: SliverList(
-                        delegate: SliverChildListDelegate([
-                          ExPill(
-                            label: _busy ? 'Starting…' : 'Start matching',
-                            busy: _busy,
-                            onPressed: _busy ? null : _runMatching,
-                          ),
-                          if (loadingStream)
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 24),
-                              child: Center(child: CircularProgressIndicator(color: Ex.red)),
-                            ),
-                          if (!loadingStream && matches.isEmpty) ...[
-                            const SizedBox(height: 14),
-                            const ExGlassCard(
-                              padding: EdgeInsets.all(16),
-                              child: Text(
-                                'No saved matches yet. Tap Start matching to load your list (a loading card appears while the server runs).',
-                                style: Ex.meta,
-                              ),
-                            ),
-                          ],
-                          if (matches.isNotEmpty) ...[
-                            const SizedBox(height: 22),
-                            ExEyebrow('Your matches (${matches.length})'),
-                            const SizedBox(height: 12),
-                            for (var i = 0; i < matches.length; i++)
-                              Padding(
-                                padding: EdgeInsets.only(bottom: i == 0 ? 14 : 0),
-                                child: _ExpansionMatchCard(
-                                  match: matches[i],
-                                  featured: i == 0,
-                                  canMessage: me != null && me != matches[i].matchedUserId,
-                                  users: _users,
-                                  onOpenProfile: () {
-                                    unawaited(
-                                      ExpansionAnalytics.log(
-                                        'matching_match_profile_opened',
-                                        entityId: matches[i].matchedUserId,
-                                        sourceScreen: 'matching',
-                                      ),
-                                    );
-                                    showUserProfileModal(context, userId: matches[i].matchedUserId);
-                                  },
-                                  onMessage: () {
-                                    unawaited(
-                                      ExpansionAnalytics.log(
-                                        'matching_match_message_clicked',
-                                        entityId: matches[i].matchedUserId,
-                                        sourceScreen: 'matching',
-                                        attachmentType: 'dm',
-                                      ),
-                                    );
-                                    context.push('/messages/direct/${matches[i].matchedUserId}');
-                                  },
-                                ),
-                              ),
-                            const SizedBox(height: 20),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(999),
-                              child: const ExTexture.blue(height: 56),
-                            ),
-                          ],
-                          const SizedBox(height: 28),
-                          const ExGlassCard(
-                            padding: EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                ExEyebrow('People worth meeting'),
-                                SizedBox(height: 8),
-                                Text(
-                                  'We score complementary skills and goals (and a small context boost) so you can grow your network with intent—not generic “AI” guesses.',
-                                  style: Ex.meta,
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          ExGlassCard(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const ExEyebrow('How it works'),
-                                const SizedBox(height: 14),
-                                _howRow(
-                                  Icons.swap_horiz,
-                                  'Skill exchange',
-                                  'Your desired skills are compared to others’ confident skills (and the reverse), with a bonus when both sides overlap.',
-                                ),
-                                _howRow(
-                                  Icons.flag_outlined,
-                                  'Goals',
-                                  'Business and growth goals are paired when they complement each other (for example, learning ↔ teaching or sell ↔ buy).',
-                                ),
-                                _howRow(
-                                  Icons.place_outlined,
-                                  'Light context',
-                                  'Same city or tribe can nudge the score slightly; most of the match is skills and goals.',
-                                ),
-                                _howRow(
-                                  Icons.refresh,
-                                  'Refresh anytime',
-                                  'Tap Start matching to recompute your top suggestions. Existing DMs and dismissed users are excluded server-side.',
-                                  last: true,
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          const Text(
-                            'Run matching periodically as new members join and your profile evolves.',
-                            textAlign: TextAlign.center,
-                            style: Ex.meta,
-                          ),
-                        ]),
-                      ),
-                    ),
+                    const SizedBox(height: 10),
+                    Text(headline, style: Xr.h2),
+                    const SizedBox(height: 8),
+                    const Text('Based on your skills, your goals, your city and your tribe.', style: Xr.bodyText),
                   ],
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _howRow(IconData icon, String title, String subtitle, {bool last = false}) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: last ? 0 : 14),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: Ex.gold, size: 18),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: Ex.cardTitle.copyWith(fontSize: 13)),
-                const SizedBox(height: 3),
-                Text(subtitle, style: Ex.meta),
+                ),
+              ),
+              if (loadingStream) const XrLoading(),
+              if (!loadingStream && matches.isEmpty)
+                XrEmpty(
+                  'No saved matches yet. Run matching to load your list — it takes a moment while the server compares profiles.',
+                  action: XrPill(
+                    label: _busy ? 'Finding matches…' : 'Find my matches',
+                    icon: 'spark',
+                    busy: _busy,
+                    onPressed: _busy ? null : _runMatching,
+                  ),
+                ),
+              if (matches.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                for (var i = 0; i < matches.length; i += 2)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var j = i; j < i + 2; j++) ...[
+                            if (j > i) const SizedBox(width: 10),
+                            Expanded(
+                              child: j < matches.length
+                                  ? _MatchCard(
+                                      match: matches[j],
+                                      users: _users,
+                                      canMessage: me != null && me != matches[j].matchedUserId,
+                                      onOpen: () => _openMatch(
+                                        matches[j],
+                                        canMessage: me != null && me != matches[j].matchedUserId,
+                                      ),
+                                      onMessage: () => _messageMatch(matches[j]),
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
               ],
-            ),
-          ),
-        ],
+              const XrSection('How it works'),
+              const XrInfoCard(
+                rows: [
+                  XrInfoRow(
+                    icon: 'swap',
+                    title: 'Skill exchange',
+                    subtitle: 'Your desired skills are compared to others’ confident skills (and the reverse), with a bonus when both sides overlap.',
+                  ),
+                  XrInfoRow(
+                    icon: 'trend',
+                    title: 'Goals',
+                    subtitle: 'Business and growth goals are paired when they complement each other (for example, learning ↔ teaching or sell ↔ buy).',
+                  ),
+                  XrInfoRow(
+                    icon: 'pin',
+                    title: 'Light context',
+                    subtitle: 'Same city or tribe can nudge the score slightly; most of the match is skills and goals.',
+                  ),
+                  XrInfoRow(
+                    icon: 'spark',
+                    title: 'Refresh anytime',
+                    subtitle: 'Tap the spark to recompute your top suggestions. Existing DMs and dismissed users are excluded.',
+                    last: true,
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -350,86 +292,80 @@ class _MatchingScreenState extends State<MatchingScreen> {
 class _MatchPerson {
   const _MatchPerson({
     required this.name,
+    required this.firstName,
     required this.photoUrl,
-    required this.initials,
     required this.subtitle,
+    required this.profession,
+    required this.company,
+    required this.city,
+    required this.location,
+    required this.tribe,
+    required this.skills,
+    required this.wants,
   });
 
   final String name;
+  final String firstName;
   final String? photoUrl;
-  final String initials;
 
   /// Profession · tribe/industry · city, state.
   final String subtitle;
+  final String? profession;
+  final String? company;
+  final String? city;
+
+  /// "City, State".
+  final String location;
+  final String? tribe;
+  final List<String> skills;
+  final List<String> wants;
 
   static _MatchPerson from(AsyncSnapshot<Map<String, dynamic>?> snap) {
     final d = snap.data;
     final name = d != null
         ? profileDisplayName(d)
         : (snap.connectionState == ConnectionState.waiting ? '…' : 'Member');
+    final first = d != null ? (profileString(d['first_name']) ?? profileString(d['firstName'])) : null;
     final photoUrl = d != null ? profileString(d['photo_url']) : null;
-    final initials = d != null ? profileInitials(d) : '?';
     final profession = d != null ? profileString(d['profession']) : null;
+    final company = d != null ? profileString(d['company_name']) : null;
     final tribeLine = d != null ? (profileString(d['tribe']) ?? profileString(d['industry'])) : null;
     final city = d != null ? profileString(d['city']) : null;
     final state = d != null ? profileString(d['state']) : null;
     final loc = [city, state].whereType<String>().where((s) => s.isNotEmpty).join(', ');
     final subtitle = [profession, tribeLine, loc.isEmpty ? null : loc].whereType<String>().join(' · ');
-    return _MatchPerson(name: name, photoUrl: photoUrl, initials: initials, subtitle: subtitle);
+    return _MatchPerson(
+      name: name,
+      firstName: first ?? name.split(' ').first,
+      photoUrl: photoUrl,
+      subtitle: subtitle,
+      profession: profession,
+      company: company,
+      city: city,
+      location: loc,
+      tribe: tribeLine,
+      skills: d != null ? profileStringList(d['confident_skills']) : const [],
+      wants: d != null ? profileStringList(d['desired_skills']) : const [],
+    );
   }
 }
 
-class _ExpansionMatchCard extends StatelessWidget {
-  const _ExpansionMatchCard({
+/// `VIEWS.foryou` grid card — `.chip.center`: avatar, name, subtitle,
+/// `% match` tag, two skill tags, block Message pill.
+class _MatchCard extends StatelessWidget {
+  const _MatchCard({
     required this.match,
-    required this.featured,
-    required this.canMessage,
     required this.users,
-    required this.onOpenProfile,
+    required this.canMessage,
+    required this.onOpen,
     required this.onMessage,
   });
 
   final ExpansionMatch match;
-  final bool featured;
-  final bool canMessage;
   final UserProfileRepository users;
-  final VoidCallback onOpenProfile;
+  final bool canMessage;
+  final VoidCallback onOpen;
   final VoidCallback onMessage;
-
-  static const _f = Cosmic.fontFamily;
-
-  /// "Why you matched" — the same lines [ExpansionMatch.whyLines] builds, with
-  /// the two skill lines lifted out into the design's NEEDS / OFFERS pair.
-  List<String> get _otherWhyLines {
-    final lines = <String>[];
-    for (final g in match.goalMatches) {
-      if (lines.length >= 5) break;
-      lines.add(g);
-    }
-    if (match.mutualSkillBonus > 0) lines.add('Mutual skill overlap boost applied');
-    if (match.sameCity) lines.add('Same city');
-    if (match.sameIndustry) lines.add('Same tribe');
-    return lines;
-  }
-
-  /// They need = what they could learn from you; they offer = what you could
-  /// strengthen from them.
-  String? get _needs => match.bNeedsFromA.isEmpty ? null : match.bNeedsFromA.take(4).join(', ');
-  String? get _offers => match.aNeedsFromB.isEmpty ? null : match.aNeedsFromB.take(4).join(', ');
-
-  Widget _avatar(_MatchPerson p, double size, {required Color bg, required Color fg}) {
-    return CircleAvatar(
-      radius: size / 2,
-      backgroundColor: bg,
-      backgroundImage: p.photoUrl != null ? CachedNetworkImageProvider(p.photoUrl!) : null,
-      child: p.photoUrl == null
-          ? Text(
-              p.initials,
-              style: TextStyle(fontFamily: _f, fontSize: size * 0.28, fontWeight: FontWeight.w600, color: fg),
-            )
-          : null,
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -437,207 +373,296 @@ class _ExpansionMatchCard extends StatelessWidget {
       future: users.getUserDoc(match.matchedUserId),
       builder: (context, snap) {
         final p = _MatchPerson.from(snap);
-        return featured ? _featured(p) : _row(p);
+        // The skills they can offer you first (what the match scored on), then
+        // the rest of their confident skills.
+        final skills = <String>[
+          ...match.aNeedsFromB,
+          ...p.skills.where((s) => !match.aNeedsFromB.contains(s)),
+        ].take(2).toList();
+        return XrChip(
+          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+          onTap: onOpen,
+          child: Column(
+            children: [
+              XrAvatar(photoUrl: p.photoUrl, name: p.name, seed: match.matchedUserId),
+              const SizedBox(height: 10),
+              Text(
+                p.name,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontFamily: Xr.font, fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white),
+              ),
+              const SizedBox(height: 3),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 28),
+                child: Text(
+                  p.subtitle,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Xr.captionPlain,
+                ),
+              ),
+              const SizedBox(height: 8),
+              XrTag('${match.score}% match', red: true, compact: true),
+              if (skills.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                XrTags(
+                  center: true,
+                  children: [for (final s in skills) _SmallTag(s)],
+                ),
+              ],
+              const Spacer(),
+              if (canMessage) ...[
+                const SizedBox(height: 12),
+                XrPill(label: 'Message', icon: 'msg', small: true, block: true, onPressed: onMessage),
+              ],
+            ],
+          ),
+        );
       },
     );
   }
+}
 
-  /// The pink feature card: photo, big score, name, then a black panel with
-  /// NEEDS / OFFERS and the Say hi pill.
-  Widget _featured(_MatchPerson p) {
-    final other = _otherWhyLines;
-    final needs = _needs;
-    final offers = _offers;
-    final hasGrid = needs != null || offers != null;
-    final fallback = !hasGrid && other.isEmpty;
-    const label = TextStyle(fontFamily: _f, fontSize: 10, fontWeight: FontWeight.w700, color: Ex.muted);
-    const value = TextStyle(fontFamily: _f, fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white);
+/// The For You card's 9.5px skill tag (`padding:4px 8px;font-size:9.5px`).
+class _SmallTag extends StatelessWidget {
+  const _SmallTag(this.label);
+  final String label;
 
-    return Material(
-      color: Ex.pink,
-      borderRadius: Ex.cardRadius,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onOpenProfile,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  _avatar(p, 76, bg: const Color(0xFF7A1A20), fg: const Color(0xFFFFD0D4)),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${match.score}%',
-                          style: const TextStyle(
-                            fontFamily: _f,
-                            fontSize: 23,
-                            height: 1.15,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.black,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          p.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontFamily: _f,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.black,
-                          ),
-                        ),
-                        if (p.subtitle.isNotEmpty)
-                          Text(
-                            p.subtitle,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontFamily: _f,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: Colors.black,
-                            ),
-                          ),
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+      decoration: BoxDecoration(
+        color: const Color(0x0AFFFFFF),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: Xr.chipBorder),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontFamily: Xr.font, fontSize: 9.5, color: Xr.strong),
+      ),
+    );
+  }
+}
+
+/// `VIEWS.match` — "First & you", score + city tags, Overview / Overlap
+/// tabs built from the real match document, Message in the dock.
+class _MatchDetailPage extends StatefulWidget {
+  const _MatchDetailPage({
+    required this.match,
+    required this.users,
+    required this.canMessage,
+    required this.onMessage,
+  });
+
+  final ExpansionMatch match;
+  final UserProfileRepository users;
+  final bool canMessage;
+  final VoidCallback onMessage;
+
+  @override
+  State<_MatchDetailPage> createState() => _MatchDetailPageState();
+}
+
+class _MatchDetailPageState extends State<_MatchDetailPage> {
+  int _tab = 0;
+  late final Future<Map<String, dynamic>?> _them = widget.users.getUserDoc(widget.match.matchedUserId);
+  late final Future<Map<String, dynamic>?> _me = () {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    return uid == null ? Future<Map<String, dynamic>?>.value() : widget.users.getUserDoc(uid);
+  }();
+
+  @override
+  Widget build(BuildContext context) {
+    final m = widget.match;
+    final myUid = FirebaseAuth.instance.currentUser?.uid;
+    return XrPage(
+      dock: widget.canMessage
+          ? XrPill(
+              label: 'Message',
+              icon: 'msg',
+              block: true,
+              onPressed: widget.onMessage,
+            )
+          : null,
+      child: FutureBuilder<Map<String, dynamic>?>(
+        future: _them,
+        builder: (context, snap) {
+          final p = _MatchPerson.from(snap);
+          return ListView(
+            padding: EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, widget.canMessage ? 120 : 40),
+            children: [
+              const XrBackBar(),
+              Center(
+                child: FutureBuilder<Map<String, dynamic>?>(
+                  future: _me,
+                  builder: (context, meSnap) {
+                    final d = meSnap.data;
+                    final myName = d != null ? profileDisplayName(d) : (FirebaseAuth.instance.currentUser?.displayName ?? 'You');
+                    final myPhoto = d != null ? profileString(d['photo_url']) : FirebaseAuth.instance.currentUser?.photoURL;
+                    return XrAvatarStack(
+                      size: XrAvatarSize.lg,
+                      avatars: [
+                        (p.photoUrl, p.name, m.matchedUserId),
+                        (myPhoto, myName, myUid),
                       ],
-                    ),
-                  ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text('${p.firstName} & you', textAlign: TextAlign.center, style: Xr.headline),
+              const SizedBox(height: 10),
+              XrTags(
+                center: true,
+                children: [
+                  XrTag('${m.score}% match', on: true),
+                  if (p.location.isNotEmpty) XrTag(p.location),
                 ],
               ),
-            ),
-            Container(
-              color: Colors.black,
-              padding: EdgeInsets.fromLTRB(16, 12, 16, canMessage ? 0 : 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (hasGrid)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: needs == null
-                              ? const SizedBox.shrink()
-                              : Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text('NEEDS', style: label),
-                                    const SizedBox(height: 2),
-                                    Text(needs, style: value),
-                                  ],
-                                ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: offers == null
-                              ? const SizedBox.shrink()
-                              : Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text('OFFERS', style: label),
-                                    const SizedBox(height: 2),
-                                    Text(offers, style: value),
-                                  ],
-                                ),
-                        ),
-                      ],
-                    ),
-                  if (other.isNotEmpty || fallback) ...[
-                    if (hasGrid) const SizedBox(height: 10),
-                    Text(
-                      fallback ? match.whyLines.first : other.join(' · '),
-                      style: Ex.meta,
-                    ),
-                  ],
-                  if (canMessage) ...[
-                    const SizedBox(height: 12),
-                    ExPill(label: 'Say hi', height: 44, onPressed: onMessage),
-                    const SizedBox(height: 16),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
+              XrTabs(labels: const ['Overview', 'Overlap'], index: _tab, onSelect: (i) => setState(() => _tab = i)),
+              if (_tab == 0) ..._overview(context, p) else ..._overlap(p),
+            ],
+          );
+        },
       ),
     );
   }
 
-  /// Hairline row: 56px avatar, name, meta lines, pink score.
-  Widget _row(_MatchPerson p) {
-    final needs = _needs;
-    final offers = _offers;
-    final skillLine = [
-      if (needs != null) 'Needs $needs',
-      if (offers != null) 'Offers $offers',
-    ].join(' · ');
-    final other = _otherWhyLines;
-    final why = [
-      if (skillLine.isNotEmpty) skillLine,
-      ...other,
-    ];
-    if (why.isEmpty) why.add(match.whyLines.first);
-
-    return InkWell(
-      onTap: onOpenProfile,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: Ex.rule)),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _avatar(p, 56, bg: Ex.slot, fg: Colors.white),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    p.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontFamily: _f,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
-                  ),
-                  if (p.subtitle.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(p.subtitle, style: Ex.meta, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  ],
-                  const SizedBox(height: 2),
-                  Text(why.join(' · '), style: Ex.meta),
-                  if (canMessage) ...[
-                    const SizedBox(height: 10),
-                    ExPill(label: 'Say hi', height: 40, expand: false, onPressed: onMessage),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Text(
-              '${match.score}%',
-              style: const TextStyle(
-                fontFamily: _f,
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: Ex.pink,
-              ),
-            ),
-          ],
+  List<Widget> _overview(BuildContext context, _MatchPerson p) {
+    final role = [p.profession, p.company].whereType<String>().join(' · ');
+    final line = [
+      if (role.isNotEmpty) '$role.',
+      if (p.tribe != null) '${p.tribe}.',
+      if (p.location.isNotEmpty) 'Based in ${p.location}.',
+    ].join(' ');
+    return [
+      if (line.isNotEmpty) Text(line, style: Xr.bodyText),
+      if (p.skills.isNotEmpty) ...[
+        const XrSerifCap('Skills'),
+        XrTags(children: [for (final s in p.skills) XrTag(s)]),
+      ],
+      if (p.wants.isNotEmpty) ...[
+        const XrSerifCap('Looking for'),
+        XrTags(children: [for (final s in p.wants) XrTag(s, red: true)]),
+      ],
+      const SizedBox(height: 22),
+      Center(
+        child: XrPill(
+          label: 'View full profile',
+          kind: XrPillKind.ghost,
+          small: true,
+          onPressed: () => showUserProfileModal(context, userId: widget.match.matchedUserId),
         ),
       ),
+    ];
+  }
+
+  List<Widget> _overlap(_MatchPerson p) {
+    final m = widget.match;
+    final both = <(String, String)>[
+      if (m.sameCity) ('pin', p.city != null ? 'are based in ${p.city}' : 'are based in the same city'),
+      if (m.sameIndustry) ('users', p.tribe != null ? 'are in the ${p.tribe} tribe' : 'are in the same tribe'),
+      for (final g in m.goalMatches.take(5)) ('trend', 'have goals that fit — $g'),
+      if (m.mutualSkillBonus > 0) ('swap', 'each have skills the other is looking for'),
+    ];
+    final youOffer = m.bNeedsFromA.take(4).join(', ');
+    final theyOffer = m.aNeedsFromB.take(4).join(', ');
+    return [
+      if (both.isNotEmpty) ...[
+        const XrSerifCap('You both…'),
+        for (final (icon, text) in both) _BothRow(icon: icon, text: text),
+      ],
+      if (youOffer.isNotEmpty || theyOffer.isNotEmpty) ...[
+        const XrSerifCap('Skill give & get'),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            gradient: Xr.chip,
+            borderRadius: BorderRadius.circular(Xr.rChip),
+            border: Border.all(color: Xr.chipBorder),
+          ),
+          child: Row(
+            children: [
+              if (youOffer.isNotEmpty)
+                Expanded(child: _SwapSide(caption: 'You can offer', value: youOffer)),
+              if (youOffer.isNotEmpty && theyOffer.isNotEmpty) ...[
+                const SizedBox(width: 14),
+                const XrIcon('swap', size: 22),
+                const SizedBox(width: 14),
+              ],
+              if (theyOffer.isNotEmpty)
+                Expanded(
+                  child: _SwapSide(caption: 'They can offer', value: theyOffer, end: youOffer.isNotEmpty),
+                ),
+            ],
+          ),
+        ),
+      ],
+      if (both.isEmpty && youOffer.isEmpty && theyOffer.isEmpty) ...[
+        const SizedBox(height: 4),
+        Text(m.whyLines.first, style: Xr.bodyText),
+      ],
+    ];
+  }
+}
+
+/// `.both` — 42px red-tinted icon square + white body line.
+class _BothRow extends StatelessWidget {
+  const _BothRow({required this.icon, required this.text});
+  final String icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: const Color(0x29E41A28),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0x73E41A28)),
+            ),
+            alignment: Alignment.center,
+            child: XrIcon(icon, color: Xr.accentText),
+          ),
+          const SizedBox(width: 14),
+          Expanded(child: Text(text, style: Xr.bodyText.copyWith(color: Colors.white))),
+        ],
+      ),
+    );
+  }
+}
+
+/// One side of the `.swaprow`.
+class _SwapSide extends StatelessWidget {
+  const _SwapSide({required this.caption, required this.value, this.end = false});
+  final String caption;
+  final String value;
+  final bool end;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: end ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      children: [
+        Text(caption, style: Xr.captionPlain),
+        const SizedBox(height: 3),
+        Text(
+          value,
+          textAlign: end ? TextAlign.right : TextAlign.left,
+          style: const TextStyle(fontFamily: Xr.font, fontSize: 13, fontWeight: FontWeight.w500, color: Colors.white),
+        ),
+      ],
     );
   }
 }

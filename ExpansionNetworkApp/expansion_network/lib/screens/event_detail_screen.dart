@@ -1,6 +1,6 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -9,13 +9,11 @@ import '../analytics/expansion_analytics.dart';
 import '../models/community_event.dart';
 import '../services/events_repository.dart';
 import '../services/stripe_checkout_service.dart';
-import '../theme/cosmic.dart';
-import '../theme/expansion_board.dart';
+import '../theme/expansion_redesign.dart';
 import '../utils/event_calendar_prompt.dart';
-import '../utils/relative_time.dart';
+import '../widgets/event_list_row.dart';
 import '../widgets/event_poster_byline.dart';
 import '../widgets/event_rsvp_attendee_tile.dart';
-import '../widgets/event_source_badge.dart';
 import '../widgets/swipe_to_pay_button.dart';
 
 class EventDetailScreen extends StatefulWidget {
@@ -234,282 +232,306 @@ class _EventDetailScreenState extends State<EventDetailScreen>
   Widget build(BuildContext context) {
     final e = _event;
     final uid = FirebaseAuth.instance.currentUser?.uid;
-    final u = uid;
-    final ev = (!_loading && _error == null) ? e : null;
-    final heroUrl = ev?.imageUrl;
-    final topInset = MediaQuery.paddingOf(context).top;
+    // Keep showing the event while it reloads (after an RSVP or a pull to
+    // refresh); the spinner page is only for the first load.
+    final ev = _error == null ? e : null;
 
-    // Deep links / stack replacements can land here with nothing to pop —
-    // the back button falls back to the events list.
-    final back = _CircleBack(onTap: _goBack);
-
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: Stack(
-        children: [
-          const ExRedPlanet(),
-          Column(
+    if (ev == null) {
+      // Loading / error / not found: plain page with the back bar.
+      return XrPage(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (heroUrl != null && heroUrl.isNotEmpty)
-                // AppEventDetail hero: 300px photo, black round back button.
-                SizedBox(
-                  height: 300,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      CachedNetworkImage(
-                        imageUrl: heroUrl,
-                        fit: BoxFit.cover,
-                        placeholder: (_, __) => Container(color: Ex.slot),
-                        errorWidget: (_, __, ___) => Container(
-                          color: Ex.slot,
-                          alignment: Alignment.center,
-                          child: const Icon(Icons.event, size: 48, color: Ex.muted),
-                        ),
-                      ),
-                      Positioned(top: topInset + 5, left: 12, child: back),
-                    ],
-                  ),
-                )
+              XrBackBar(onBack: _goBack),
+              if (_loading)
+                const Expanded(child: XrLoading())
+              else if (_error != null)
+                XrEmpty(_error!)
               else
-                Padding(
-                  padding: EdgeInsets.fromLTRB(12, topInset + 5, 12, 0),
-                  child: Align(alignment: Alignment.centerLeft, child: back),
-                ),
-              Expanded(
-                child: _loading
-                    ? const Center(child: CircularProgressIndicator(color: Ex.red))
-                    : _error != null
-                        ? Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Text(_error!, style: Ex.lede, textAlign: TextAlign.center),
-                            ),
-                          )
-                        : e == null
-                            ? const SizedBox.shrink()
-                            : _body(context, e),
-              ),
-              if (ev != null) _actionBar(ev, u),
+                const SizedBox.shrink(),
             ],
           ),
+        ),
+      );
+    }
+
+    final top = MediaQuery.paddingOf(context).top;
+    // Cover-photo detail: the cover bleeds under the status bar, so this
+    // builds the field + dock itself instead of using XrPage's safe area.
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        children: [
+          const Positioned.fill(child: XrField()),
+          RefreshIndicator(
+            color: Xr.accent,
+            onRefresh: _load,
+            edgeOffset: top,
+            child: _body(context, ev, uid),
+          ),
+          // Deep links / stack replacements can land here with nothing to
+          // pop — the back button falls back to the events list.
+          Positioned(
+            top: top + Xr.viewTop,
+            left: Xr.gutter,
+            child: XrIconButton(icon: 'back', tooltip: 'Back to events', onTap: _goBack),
+          ),
+          Positioned(left: 0, right: 0, bottom: 0, child: XrDock(child: _dock(ev, uid))),
         ],
       ),
     );
   }
 
-  Widget _body(BuildContext context, CommunityEvent e) {
+  Widget _body(BuildContext context, CommunityEvent e, String? uid) {
     final eyebrow = [
-      e.eventType,
+      if (e.isMortarHostedEvent) 'Hosted by MORTAR' else e.eventType,
       if (e.resolvedTicketPriceCents > 0)
         '\$${(e.resolvedTicketPriceCents / 100).toStringAsFixed(2)} to register',
     ].where((s) => s.trim().isNotEmpty).join(' · ');
-    final when = [
-      if (e.date != null) formatEventDate(e.date),
-      e.time,
-    ].where((s) => s.trim().isNotEmpty).join(' · ');
-    final going = [
-      '${e.registeredCount} registered',
-      if (e.totalSpots != null && e.totalSpots! > 0)
-        '${e.availableSpots ?? 0} spots left of ${e.totalSpots}',
-    ].join(' · ');
+    final registered = uid != null && e.isRegistered(uid);
+    final spots = (e.totalSpots != null && e.totalSpots! > 0)
+        ? '${e.availableSpots ?? 0} spots left of ${e.totalSpots}'
+        : null;
+    final hasWhere = e.location.trim().isNotEmpty;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
       children: [
-        if (!e.isPublished) ...[
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Ex.slot,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Ex.hairline),
-            ),
-            child: Text(
-              e.approvalStatus == 'pending'
-                  ? 'This submission is under review in Digital Curriculum. It is not on the public feed yet.'
-                  : e.approvalStatus == 'rejected'
-                      ? 'This event was not published.${e.rejectionReason != null && e.rejectionReason!.isNotEmpty ? ' ${e.rejectionReason}' : ''}'
-                      : 'This event is not published.',
-              style: Ex.meta,
-            ),
-          ),
-          const SizedBox(height: 16),
-        ],
-        if (eyebrow.isNotEmpty) ExEyebrow(eyebrow),
-        const SizedBox(height: 8),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: Text(e.title, style: _title)),
-            if (e.isMortarHostedEvent) ...[
-              const SizedBox(width: 10),
-              const MortarOfficialVerifiedSeal(size: 26),
+        XrCover(
+          imageUrl: e.imageUrl,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (eyebrow.isNotEmpty) XrEyebrow(eyebrow, color: Colors.white),
+              const SizedBox(height: 8),
+              Text(e.title, style: Xr.headline),
             ],
-          ],
-        ),
-        if (e.isMortarHostedEvent) ...[
-          const SizedBox(height: 10),
-          EventSourceBadges(event: e),
-        ],
-        if (e.showsMemberPoster) ...[
-          const SizedBox(height: 12),
-          EventPosterByline(userId: e.createdBy!, dense: false),
-        ],
-        const SizedBox(height: 16),
-        if (when.isNotEmpty) Text(when, style: _body13.copyWith(fontWeight: FontWeight.w700)),
-        if (e.location.trim().isNotEmpty) ...[
-          const SizedBox(height: 2),
-          Text(e.location, style: _body13.copyWith(color: Ex.muted)),
-        ],
-        const SizedBox(height: 16),
-        Container(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          decoration: const BoxDecoration(
-            border: Border(
-              top: BorderSide(color: Ex.rule),
-              bottom: BorderSide(color: Ex.rule),
-            ),
-          ),
-          child: Text(
-            going,
-            style: _body13.copyWith(fontSize: 12, fontWeight: FontWeight.w600),
           ),
         ),
-        const SizedBox(height: 22),
-        const Text('DETAILS', style: _sectionLabel),
-        const SizedBox(height: 12),
-        Text(e.details, style: _body13.copyWith(height: 1.5)),
-        const SizedBox(height: 22),
-        Text('RSVPS · ${e.registeredCount} GOING', style: _sectionLabel),
-        const SizedBox(height: 12),
-        if (e.registeredUsers.isEmpty)
-          Text('No RSVPs yet. Be the first to register.', style: _body13.copyWith(color: Ex.muted))
-        else
-          ...e.registeredUsers.map(
-            (id) => EventRsvpAttendeeTile(userId: id),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Xr.gutter, 0, Xr.gutter, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!e.isPublished) ...[
+                const SizedBox(height: 16),
+                XrChip(
+                  child: Text(
+                    e.approvalStatus == 'pending'
+                        ? 'This submission is under review in Digital Curriculum. It is not on the public feed yet.'
+                        : e.approvalStatus == 'rejected'
+                            ? 'This event was not published.${e.rejectionReason != null && e.rejectionReason!.isNotEmpty ? ' ${e.rejectionReason}' : ''}'
+                            : 'This event is not published.',
+                    style: Xr.bodyText,
+                  ),
+                ),
+              ],
+              // The calendar helper is offered after registering; registered
+              // members can also reach it here.
+              if (registered && e.date != null) ...[
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    XrPill(
+                      label: 'Add to calendar',
+                      icon: 'cal',
+                      kind: XrPillKind.ghost,
+                      small: true,
+                      onPressed: () => showPostRegisterCalendarSheet(context, e),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 16),
+              XrInfoCard(
+                rows: [
+                  XrInfoRow(
+                    icon: 'cal',
+                    title: e.date == null ? 'Date TBD' : _longDate(e.date!),
+                    subtitle: e.time.trim(),
+                  ),
+                  if (hasWhere)
+                    XrInfoRow(icon: 'pin', title: e.location.trim(), subtitle: e.eventType.trim()),
+                  XrInfoRow(
+                    icon: 'users',
+                    title: '${e.registeredCount} going',
+                    subtitle: spots,
+                    last: true,
+                    extra: e.registeredCount > 0
+                        ? Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: EventGoingAvatars(userIds: e.registeredUsers, max: 5),
+                          )
+                        : null,
+                  ),
+                ],
+              ),
+              if (e.details.trim().isNotEmpty) ...[
+                const XrSerifCap('About'),
+                Text(e.details, style: Xr.bodyText),
+              ],
+              if (e.isMortarHostedEvent || e.showsMemberPoster) ...[
+                const XrSerifCap('Hosts'),
+                if (e.showsMemberPoster)
+                  EventPosterByline(userId: e.createdBy!)
+                else
+                  const XrChip(
+                    child: EventHostChipRow(
+                      avatar: XrAvatar(name: 'MORTAR', seed: 'mortar', size: XrAvatarSize.sm),
+                      name: 'MORTAR',
+                    ),
+                  ),
+              ],
+              XrSerifCap('RSVPs · ${e.registeredCount} going'),
+              if (e.registeredUsers.isEmpty)
+                const Text('No RSVPs yet. Be the first to register.', style: Xr.bodyText)
+              else
+                for (var i = 0; i < e.registeredUsers.length; i++)
+                  EventRsvpAttendeeTile(
+                    userId: e.registeredUsers[i],
+                    last: i == e.registeredUsers.length - 1,
+                  ),
+              const SizedBox(height: 130),
+            ],
           ),
+        ),
       ],
     );
   }
 
-  /// Pinned bottom bar (AppEventDetail): `rgba(0,0,0,.92)`, 1px top rule,
-  /// 14/20/30 padding, 50px pills.
-  Widget _actionBar(CommunityEvent e, String? u) {
-    final bottom = MediaQuery.paddingOf(context).bottom;
-    final Widget content;
+  static String _longDate(DateTime d) {
+    const w = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final year = d.year != DateTime.now().year ? ', ${d.year}' : '';
+    return '${w[d.weekday - 1]}, ${m[d.month - 1]} ${d.day}$year';
+  }
+
+  /// The `.dock`: the mockup's `.rsvp` bar carrying the app's real
+  /// Register / Unregister, or swipe-to-pay for paid events.
+  Widget _dock(CommunityEvent e, String? u) {
     if (u != null &&
         !e.isRegistered(u) &&
         !e.isFull &&
         e.isPublished &&
         e.resolvedTicketPriceCents > 0) {
-      content = SwipeToPayButton(
+      return SwipeToPayButton(
         priceCents: e.resolvedTicketPriceCents,
         busy: _busy,
         onConfirmed: () => _toggleRegister(e),
       );
-    } else if (u != null && e.isRegistered(u)) {
-      // Already registered: say so plainly instead of re-offering the RSVP
-      // button, with cancelling demoted to a secondary action.
-      content = Row(
-        children: [
-          Expanded(
-            child: ExPill(
-              label: 'Cancel RSVP',
-              kind: ExPillKind.outline,
-              height: 50,
-              busy: _busy,
-              onPressed: _busy ? null : () => _toggleRegister(e),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            flex: 2,
-            child: Container(
-              height: 50,
-              alignment: Alignment.center,
-              decoration: const ShapeDecoration(
-                shape: StadiumBorder(side: BorderSide(color: Ex.gold)),
-              ),
-              child: Text(
-                "YOU'RE REGISTERED",
-                style: Ex.pill.copyWith(color: Ex.gold),
-              ),
-            ),
+    }
+    if (u != null && e.isRegistered(u)) {
+      // Already registered: say so plainly, with cancelling as the other half.
+      return _RsvpBar(
+        busy: _busy,
+        buttons: [
+          const _RsvpButton(icon: 'check', label: "You're registered", on: true),
+          _RsvpButton(
+            icon: 'x',
+            label: 'Cancel RSVP',
+            onTap: _busy ? null : () => _toggleRegister(e),
           ),
         ],
       );
-    } else {
-      content = ExPill(
-        label: e.isFull ? 'Event full' : 'Register',
-        kind: ExPillKind.gold,
-        height: 50,
-        busy: _busy,
-        onPressed: (!e.isPublished || _busy || u == null || e.isFull)
-            ? null
-            : () => _toggleRegister(e),
-      );
     }
-    return Container(
-      width: double.infinity,
-      padding: EdgeInsets.fromLTRB(20, 14, 20, bottom > 16 ? bottom : 30),
-      decoration: const BoxDecoration(
-        color: Color(0xEB000000),
-        border: Border(top: BorderSide(color: Ex.rule)),
-      ),
-      child: content,
+    return _RsvpBar(
+      busy: _busy,
+      buttons: [
+        _RsvpButton(
+          icon: 'check',
+          label: e.isFull ? 'Event full' : 'Register',
+          onTap: (!e.isPublished || _busy || u == null || e.isFull) ? null : () => _toggleRegister(e),
+        ),
+      ],
     );
   }
 }
 
-/// Detail h1 — 23/600, 1.15, .01em.
-const TextStyle _title = TextStyle(
-  fontFamily: Cosmic.fontFamily,
-  fontSize: 23,
-  height: 1.15,
-  fontWeight: FontWeight.w600,
-  letterSpacing: 0.23,
-  color: Colors.white,
-);
-
-/// Body copy — 13px white.
-const TextStyle _body13 = TextStyle(
-  fontFamily: Cosmic.fontFamily,
-  fontSize: 13,
-  height: 1.4,
-  color: Colors.white,
-);
-
-/// Section label — 11/600, .24em, uppercase, `rgba(255,255,255,.85)`.
-const TextStyle _sectionLabel = TextStyle(
-  fontFamily: Cosmic.fontFamily,
-  fontSize: 11,
-  fontWeight: FontWeight.w600,
-  letterSpacing: 2.64,
-  color: Color(0xD9FFFFFF),
-);
-
-/// 40px black circle with a white chevron (AppEventDetail back link).
-class _CircleBack extends StatelessWidget {
-  const _CircleBack({required this.onTap});
-
-  final VoidCallback onTap;
+/// `.rsvp` — rounded glass bar of equal buttons divided by hairlines.
+class _RsvpBar extends StatelessWidget {
+  const _RsvpBar({required this.buttons, this.busy = false});
+  final List<_RsvpButton> buttons;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.black,
-      shape: const CircleBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: const Tooltip(
-          message: 'Back to events',
-          child: SizedBox(
-            width: 40,
-            height: 40,
-            child: Icon(Icons.chevron_left_rounded, size: 24, color: Colors.white),
+    final r = BorderRadius.circular(22);
+    return ClipRRect(
+      borderRadius: r,
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+        child: Container(
+          decoration: BoxDecoration(
+            color: const Color(0xD914080A),
+            borderRadius: r,
+            border: Border.all(color: Xr.panelBorder),
+          ),
+          child: busy
+              ? const SizedBox(height: 62, child: XrLoading(padding: EdgeInsets.zero))
+              : IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < buttons.length; i++)
+                        Expanded(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              border: i == buttons.length - 1
+                                  ? null
+                                  : const Border(right: BorderSide(color: Color(0x1FFFFFFF))),
+                            ),
+                            child: buttons[i],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RsvpButton extends StatelessWidget {
+  const _RsvpButton({required this.icon, required this.label, this.onTap, this.on = false});
+  final String icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  /// `.rsvp button.on` — accent fill (the current state).
+  final bool on;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null || on;
+    return Semantics(
+      button: onTap != null,
+      selected: on,
+      child: Material(
+        color: on ? Xr.accent : Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          child: Opacity(
+            opacity: enabled ? 1 : .4,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  XrIcon(icon, size: 18, color: Colors.white),
+                  const SizedBox(height: 4),
+                  Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontFamily: Xr.font, fontSize: 12, fontWeight: FontWeight.w500, color: Colors.white),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

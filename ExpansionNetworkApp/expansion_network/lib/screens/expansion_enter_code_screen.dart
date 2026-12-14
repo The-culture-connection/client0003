@@ -8,8 +8,7 @@ import 'package:provider/provider.dart';
 import '../analytics/expansion_analytics.dart';
 import '../auth/auth_controller.dart';
 import '../services/expansion_session_service.dart';
-import '../theme/cosmic.dart';
-import '../theme/expansion_board.dart';
+import '../theme/expansion_redesign.dart';
 
 /// For an **already signed-in** account (open sign-up, or Conference-only)
 /// that wants to unlock the Expansion Network. Unlike [AuthClaimScreen] (which
@@ -63,7 +62,11 @@ class _ExpansionEnterCodeScreenState extends State<ExpansionEnterCodeScreen> {
   }
 
   Future<void> _submit() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      // The code box shows its error state; the message sits under it.
+      setState(() => _error = 'Enter your invite code.');
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -137,177 +140,169 @@ class _ExpansionEnterCodeScreenState extends State<ExpansionEnterCodeScreen> {
     // Part of sign-up (account → code → onboarding): there is nothing to go
     // back to, so the exits are "I don't have a code" and signing out.
     final signingUp = context.watch<AuthController>().needsExpansionOnboarding == true;
-    // Claude Design "Current app style" › AppEnterCode.dc.html: black frame,
-    // red planet top-right, 20px gutters, 44px back chevron, no texture strip.
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: Stack(
-        children: [
-          const ExRedPlanet(),
-          SafeArea(
-            bottom: false,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (signingUp)
-                      const SizedBox(height: 44)
-                    else
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Transform.translate(
-                          offset: const Offset(-10, 0),
-                          child: ExBackButton(tooltip: 'Back to the MORTARVERSE', onTap: _back),
-                        ),
-                      ),
-                    const SizedBox(height: 24),
-                    const Text('Enter your invite code', style: _title),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Your code came from MORTAR when you finished a program or joined as a partner.',
-                      style: Ex.lede,
-                    ),
-                    const SizedBox(height: 34),
-                    _CodeField(controller: _code),
-                    const SizedBox(height: 30),
-                    _ReadOnlyUnderline(label: 'Email', value: email.isEmpty ? '--' : email),
-                    if (_error != null) ...[
-                      const SizedBox(height: 16),
-                      Text(_error!, style: Ex.meta.copyWith(color: Ex.live)),
-                    ],
-                    const SizedBox(height: 30),
-                    ExPill(label: 'Unlock Expansion Network', busy: _busy, onPressed: _busy ? null : _submit),
-                    const SizedBox(height: 10),
-                    ExPill(
-                      label: 'I don’t have a code',
-                      kind: ExPillKind.outline,
-                      onPressed: _busy ? null : _noCode,
-                    ),
-                    if (signingUp) ...[
-                      const SizedBox(height: 14),
-                      Center(
-                        child: TextButton(
-                          style: TextButton.styleFrom(
-                            foregroundColor: Ex.muted,
-                            minimumSize: const Size(44, 44),
-                          ),
-                          onPressed: _busy ? null : _signOut,
-                          child: const Text(
-                            'Wrong email? Sign out',
-                            style: TextStyle(fontFamily: Cosmic.fontFamily, fontSize: 12, fontWeight: FontWeight.w500),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
+    // Redesign mockup › VIEWS.code: spacer, centred wordmark, "Invite only"
+    // eyebrow, headline + body, the code box, then the two block pills.
+    return XrPage(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (signingUp)
+                const SizedBox(height: 40)
+              else
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: XrIconButton(icon: 'back', tooltip: 'Back to the MORTARVERSE', onTap: _back),
                 ),
+              Text('EXPANSION', textAlign: TextAlign.center, style: Xr.wordmark.copyWith(letterSpacing: 6)),
+              const SizedBox(height: 28),
+              const Center(child: XrEyebrow('Invite only', dot: true, center: true)),
+              const SizedBox(height: 12),
+              const Text('Enter your\ninvite code', textAlign: TextAlign.center, style: Xr.headline),
+              const SizedBox(height: 10),
+              const Text(
+                'Expansion is the members-only network for MORTAR alumni. Your code came from MORTAR.',
+                textAlign: TextAlign.center,
+                style: Xr.bodyText,
               ),
-            ),
+              const SizedBox(height: 34),
+              _CodeBox(controller: _code, enabled: !_busy, error: _error != null, onSubmitted: _submit),
+              const SizedBox(height: 14),
+              if (email.isNotEmpty)
+                Text('Code is linked to $email', textAlign: TextAlign.center, style: Xr.caption),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                  style: Xr.bodyText.copyWith(color: Xr.accentText),
+                ),
+              ],
+              const SizedBox(height: 22),
+              XrPill(
+                label: signingUp ? 'Continue' : 'Unlock Expansion Network',
+                block: true,
+                busy: _busy,
+                onPressed: _busy ? null : _submit,
+              ),
+              const SizedBox(height: 10),
+              XrPill(
+                label: 'I don’t have a code',
+                kind: XrPillKind.ghost,
+                block: true,
+                onPressed: _busy ? null : _noCode,
+              ),
+              if (signingUp) ...[
+                const SizedBox(height: 14),
+                Center(
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: Xr.muted,
+                      minimumSize: const Size(44, 44),
+                    ),
+                    onPressed: _busy ? null : _signOut,
+                    child: const Text(
+                      'Wrong email? Sign out',
+                      style: TextStyle(fontFamily: Xr.font, fontSize: 12, fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
-
-  /// AppEnterCode h1 — 31/600, 1.15, .01em.
-  static const TextStyle _title = TextStyle(
-    fontFamily: Cosmic.fontFamily,
-    fontSize: 31,
-    height: 1.15,
-    fontWeight: FontWeight.w600,
-    letterSpacing: 0.31,
-    color: Colors.white,
-  );
 }
 
-/// The invite-code entry, drawn like the design's code row: 60px tall,
-/// 20/600 characters, a 2px white underline that turns gold while typing.
-/// Invite codes are 10 characters, so one field stands in for the mockup's
-/// six boxes.
-class _CodeField extends StatelessWidget {
-  const _CodeField({required this.controller});
+/// The invite-code entry in the mockup's `.codebox` spirit: a panel-surface
+/// box (radius 15, 58 tall, 22/600 characters) whose border turns accent with
+/// a 3px accent ring while focused. Real codes are 10 characters, so this is
+/// one field rather than the mockup's six boxes.
+class _CodeBox extends StatefulWidget {
+  const _CodeBox({required this.controller, required this.enabled, required this.onSubmitted, this.error = false});
 
   final TextEditingController controller;
+  final bool enabled;
 
-  static UnderlineInputBorder _line(Color c) => UnderlineInputBorder(borderSide: BorderSide(color: c, width: 2));
+  /// The last submit failed — alert-coloured border until refocused.
+  final bool error;
+  final VoidCallback onSubmitted;
+
+  @override
+  State<_CodeBox> createState() => _CodeBoxState();
+}
+
+class _CodeBoxState extends State<_CodeBox> {
+  final _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocus);
+  }
+
+  void _onFocus() => setState(() {});
+
+  @override
+  void dispose() {
+    _focus.removeListener(_onFocus);
+    _focus.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
+    final focused = _focus.hasFocus;
+    final border = focused ? Xr.accent : widget.error ? Xr.alert : Xr.panelBorder;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      height: 58,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        gradient: Xr.panel,
+        borderRadius: BorderRadius.circular(Xr.rCtl),
+        border: Border.all(color: border),
+        // .codebox span.cur — box-shadow: 0 0 0 3px rgba(228,26,40,.25)
+        boxShadow: focused ? const [BoxShadow(color: Color(0x40E41A28), spreadRadius: 3)] : const [],
+      ),
+      child: Semantics(
       label: 'Invite code',
       textField: true,
       child: TextFormField(
-        controller: controller,
+        controller: widget.controller,
+        focusNode: _focus,
+        enabled: widget.enabled,
         autocorrect: false,
+        enableSuggestions: false,
+        textCapitalization: TextCapitalization.characters,
         textAlign: TextAlign.center,
-        cursorColor: Ex.gold,
+        textInputAction: TextInputAction.done,
+        onFieldSubmitted: (_) => widget.onSubmitted(),
+        cursorColor: Xr.accent,
         validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter your code' : null,
-        style: const TextStyle(
-          fontFamily: Cosmic.fontFamily,
-          fontSize: 20,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 4,
-          color: Colors.white,
-        ),
+        style: const TextStyle(fontFamily: Xr.font, fontSize: 22, fontWeight: FontWeight.w600, letterSpacing: 4, color: Colors.white),
         decoration: InputDecoration(
           hintText: 'Invite code',
-          hintStyle: const TextStyle(
-            fontFamily: Cosmic.fontFamily,
-            fontSize: 20,
-            fontWeight: FontWeight.w600,
-            color: Ex.hairline,
-          ),
+          hintStyle: const TextStyle(fontFamily: Xr.font, fontSize: 22, fontWeight: FontWeight.w600, letterSpacing: 1, color: Color(0x40FFFFFF)),
           filled: false,
           isDense: true,
-          contentPadding: const EdgeInsets.symmetric(vertical: 17),
-          border: _line(Colors.white),
-          enabledBorder: _line(Colors.white),
-          focusedBorder: _line(Ex.gold),
-          errorBorder: _line(Ex.live),
-          focusedErrorBorder: _line(Ex.live),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          disabledBorder: InputBorder.none,
+          errorBorder: InputBorder.none,
+          focusedErrorBorder: InputBorder.none,
+          // The screen shows the message under the box in accent text.
+          errorStyle: const TextStyle(fontSize: 0, height: 0),
         ),
       ),
-    );
-  }
-}
-
-/// The signed-in email in the design's underline-field shape. Read-only: the
-/// code is linked to the current account.
-class _ReadOnlyUnderline extends StatelessWidget {
-  const _ReadOnlyUnderline({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(label.toUpperCase(), style: Ex.eyebrow.copyWith(color: Ex.muted)),
-        const SizedBox(height: 6),
-        Container(
-          height: 44,
-          alignment: Alignment.centerLeft,
-          decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: Ex.hairline, width: 1.5)),
-          ),
-          child: Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontFamily: Cosmic.fontFamily,
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-              color: Colors.white,
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

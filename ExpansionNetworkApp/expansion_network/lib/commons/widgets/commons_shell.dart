@@ -4,12 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../theme/commons_colors.dart';
+import '../../theme/expansion_redesign.dart';
 
 /// Bottom-nav shell for "The Commons" — the shared/universal features
 /// (profile editing, direct messages, badges/certificates) that live outside
 /// both the Expansion and Conference "shops", reached from its own tile on
 /// the Mortarverse chooser rather than being duplicated inside each app.
+///
+/// Chrome matches the Expansion redesign shell: `.field` behind the branches
+/// and the floating glass `.tabbar` (inset 14, 22 from the bottom). No FAB.
+/// Branch screens keep [Xr.tabClearance] of bottom padding to clear the bar.
 class CommonsShell extends StatefulWidget {
   const CommonsShell({required this.navigationShell, super.key});
 
@@ -20,10 +24,11 @@ class CommonsShell extends StatefulWidget {
 }
 
 class _CommonsShellState extends State<CommonsShell> {
+  /// Mockup icon names from `expansion_redesign_icons.dart`.
   static const _destinations = [
-    _NavSpec(label: 'Profile', icon: Icons.person_outline_rounded, selectedIcon: Icons.person_rounded),
-    _NavSpec(label: 'Messages', icon: Icons.chat_bubble_outline_rounded, selectedIcon: Icons.chat_bubble_rounded),
-    _NavSpec(label: 'Badges', icon: Icons.military_tech_outlined, selectedIcon: Icons.military_tech_rounded),
+    XrTabItem(label: 'Profile', icon: 'users'),
+    XrTabItem(label: 'Messages', icon: 'msg'),
+    XrTabItem(label: 'Badges', icon: 'star'),
   ];
 
   /// One-time "what is The Commons" explainer (beta feedback: "needs to be
@@ -61,26 +66,26 @@ class _CommonsShellState extends State<CommonsShell> {
   }
 
   Widget _introBanner(BuildContext context) {
-    return Material(
-      color: CommonsColors.accentAlpha(0.14),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 4, 10),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 0),
+      child: XrChip(
+        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.info_outline_rounded, size: 18, color: CommonsColors.accent),
-            const SizedBox(width: 10),
             const Expanded(
               child: Text(
                 'Welcome to The Commons — your community space. Your profile, '
                 'direct messages, and badges all live here.',
-                style: TextStyle(fontSize: 12.5, height: 1.35),
+                style: TextStyle(fontFamily: Xr.font, fontSize: 11.5, height: 1.4, fontWeight: FontWeight.w300, color: Xr.body),
               ),
             ),
-            IconButton(
-              icon: const Icon(Icons.close, size: 18),
+            const SizedBox(width: 8),
+            XrIconButton(
+              icon: 'x',
+              size: 32,
+              round: true,
               tooltip: 'Dismiss',
-              onPressed: () => unawaited(_dismissIntro()),
+              onTap: () => unawaited(_dismissIntro()),
             ),
           ],
         ),
@@ -90,53 +95,33 @@ class _CommonsShellState extends State<CommonsShell> {
 
   @override
   Widget build(BuildContext context) {
+    final barBottom = XrTabBar.bottomInset(context);
     return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            if (_showIntro) _introBanner(context),
-            Expanded(child: widget.navigationShell),
-          ],
-        ),
-      ),
-      bottomNavigationBar: SafeArea(
-        top: false,
-        minimum: EdgeInsets.zero,
-        child: NavigationBarTheme(
-          data: Theme.of(context).navigationBarTheme.copyWith(
-                height: 72,
-                labelTextStyle: WidgetStateProperty.resolveWith((states) {
-                  if (states.contains(WidgetState.selected)) {
-                    return const TextStyle(color: CommonsColors.accent, fontSize: 12, fontWeight: FontWeight.w500);
-                  }
-                  return const TextStyle(color: Colors.grey, fontSize: 12);
-                }),
-              ),
-          child: NavigationBar(
-            selectedIndex: widget.navigationShell.currentIndex,
-            onDestinationSelected: widget.navigationShell.goBranch,
-            indicatorColor: CommonsColors.accentAlpha(0.2),
-            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-            destinations: [
-              for (final d in _destinations)
-                NavigationDestination(
-                  icon: Icon(d.icon),
-                  selectedIcon: Icon(d.selectedIcon, color: CommonsColors.accent),
-                  label: d.label,
-                ),
-            ],
+      backgroundColor: Colors.black,
+      body: Stack(
+        children: [
+          const Positioned.fill(child: XrField()),
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                if (_showIntro) _introBanner(context),
+                Expanded(child: widget.navigationShell),
+              ],
+            ),
           ),
-        ),
+          Positioned(
+            left: 14,
+            right: 14,
+            bottom: barBottom,
+            child: XrTabBar(
+              index: widget.navigationShell.currentIndex,
+              items: _destinations,
+              onSelect: widget.navigationShell.goBranch,
+            ),
+          ),
+        ],
       ),
     );
   }
-}
-
-class _NavSpec {
-  const _NavSpec({required this.label, required this.icon, required this.selectedIcon});
-
-  final String label;
-  final IconData icon;
-  final IconData selectedIcon;
 }

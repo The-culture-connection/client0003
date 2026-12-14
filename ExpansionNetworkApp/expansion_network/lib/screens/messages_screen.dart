@@ -6,10 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../analytics/expansion_analytics.dart';
+import '../profile/profile_utils.dart';
 import '../services/dm_repository.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/cosmic.dart';
-import '../theme/expansion_board.dart';
+import '../theme/expansion_redesign.dart';
+import '../widgets/expansion_back.dart';
 import '../widgets/new_message_sheet.dart';
 import '../widgets/user_profile_modal.dart';
 
@@ -39,7 +40,7 @@ bool _threadUnread(Map<String, dynamic>? data, String me) {
   return true;
 }
 
-/// Inbox time stamp as the design writes it: `12m`, `1h`, `Mon`, `Dec 9`.
+/// Inbox time stamp as the design writes it: `2m`, `1h`, `Mon`, `Dec 9`.
 String _shortTime(DateTime? d) {
   if (d == null) return '';
   final diff = DateTime.now().difference(d);
@@ -54,16 +55,11 @@ String _shortTime(DateTime? d) {
   return '${m[d.month - 1]} ${d.day}';
 }
 
-String _initialsOf(String name) {
-  final parts = name.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
-  if (parts.isEmpty) return '?';
-  if (parts.length >= 2) return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
-  return parts.first[0].toUpperCase();
-}
-
 /// Lists 1:1 threads from `dm_threads`.
 ///
-/// Claude Design "Current app style" › AppMessages.dc.html (Inbox).
+/// Expansion redesign mockup `VIEWS.inbox`, inside the Commons shell
+/// (`/commons/messages`) — floating tab bar below, so the list keeps
+/// [Xr.tabClearance] of bottom padding.
 class MessagesScreen extends StatefulWidget {
   const MessagesScreen({super.key});
 
@@ -72,6 +68,20 @@ class MessagesScreen extends StatefulWidget {
 }
 
 class _MessagesScreenState extends State<MessagesScreen> {
+  final _dm = DmRepository();
+  final _users = UserProfileRepository();
+
+  /// One profile lookup per partner, not one per stream event.
+  final Map<String, Future<({String name, String? photo})>> _people = {};
+
+  Future<({String name, String? photo})> _person(String uid) {
+    return _people.putIfAbsent(uid, () async {
+      final d = await _users.getUserDoc(uid);
+      if (d == null) return (name: 'Member', photo: null);
+      return (name: profileDisplayName(d), photo: profileString(d['photo_url']));
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -80,217 +90,167 @@ class _MessagesScreenState extends State<MessagesScreen> {
     });
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final me = FirebaseAuth.instance.currentUser?.uid;
-    final dm = DmRepository();
-    final users = UserProfileRepository();
-
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: Stack(
+  Widget _header() {
+    // `.back` row with an empty title; the mockup's trailing icon buttons.
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Row(
         children: [
-          const ExRedPlanet(),
-          SafeArea(
-            bottom: false,
-            child: CustomScrollView(
-              slivers: [
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        // Matched-but-not-yet-talked people live here (beta ask:
-                        // "where do I go to see the people I have matched with?").
-                        _HeaderIcon(
-                          icon: Icons.favorite_outline_rounded,
-                          tooltip: 'Matches',
-                          onPressed: () {
-                            unawaited(
-                              ExpansionAnalytics.log(
-                                'messages_matches_opened',
-                                sourceScreen: 'messages_inbox',
-                              ),
-                            );
-                            context.push('/matches');
-                          },
-                        ),
-                        // Start a conversation with anyone by name (beta ask:
-                        // "there should be a way to start new messages").
-                        _HeaderIcon(
-                          icon: Icons.edit_outlined,
-                          tooltip: 'New message',
-                          onPressed: () => showNewMessageSheet(context),
-                        ),
-                      ],
-                    ),
-                  ),
+          // Alerts land here with nothing underneath: back returns to the
+          // Expansion app rather than the Mortarverse chooser.
+          XrIconButton(icon: 'back', tooltip: 'Back', onTap: () => backToExpansion(context)),
+          const Spacer(),
+          // Matched-but-not-yet-talked people live here (beta ask:
+          // "where do I go to see the people I have matched with?").
+          XrIconButton(
+            icon: 'heart',
+            tooltip: 'Matches',
+            onTap: () {
+              unawaited(
+                ExpansionAnalytics.log(
+                  'messages_matches_opened',
+                  sourceScreen: 'messages_inbox',
                 ),
-                const SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(Ex.gutter, 6, Ex.gutter, 0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Inbox', style: Ex.screenTitle),
-                        SizedBox(height: 8),
-                        Text(
-                          'Direct conversations. Message someone from their card anywhere in the app.',
-                          style: Ex.lede,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.only(top: 16),
-                    child: Divider(height: 1, thickness: 1, color: Ex.rule),
-                  ),
-                ),
-                if (me == null)
-                  const SliverFillRemaining(
-                    child: Center(child: Text('Sign in to see messages.', style: Ex.lede)),
-                  )
-                else
-                  StreamBuilder<List<DocumentSnapshot<Map<String, dynamic>>>>(
-                    stream: dm.watchMyThreadDocs(),
-                    builder: (context, snap) {
-                      if (snap.hasError) {
-                        return SliverFillRemaining(
-                          child: Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Text(
-                                '${snap.error}',
-                                textAlign: TextAlign.center,
-                                style: Ex.lede,
-                              ),
-                            ),
-                          ),
-                        );
-                      }
-                      final docs = snap.data ?? [];
-                      if (docs.isEmpty && snap.connectionState == ConnectionState.waiting) {
-                        return const SliverFillRemaining(
-                          child: Center(child: CircularProgressIndicator(color: Ex.red)),
-                        );
-                      }
-                      if (docs.isEmpty) {
-                        return const SliverFillRemaining(
-                          child: Center(
-                            child: Padding(
-                              padding: EdgeInsets.all(24),
-                              child: Text(
-                                'No conversations yet.',
-                                textAlign: TextAlign.center,
-                                style: Ex.lede,
-                              ),
-                            ),
-                          ),
-                        );
-                      }
-                      return SliverPadding(
-                        padding: const EdgeInsets.symmetric(horizontal: Ex.gutter),
-                        sliver: SliverList(
-                          delegate: SliverChildBuilderDelegate(
-                            (context, index) {
-                              final d = docs[index];
-                              final data = d.data();
-                              final ids = data?['participant_ids'] as List<dynamic>?;
-                              final other = _dmOtherParticipant(ids, me);
-                              final preview = data?['last_preview'] as String? ?? '';
-                              if (other == null) return const SizedBox.shrink();
-                              final updated = data?['updated_at'];
-                              final fromMe = data?['last_sender_id'] == me;
-                              return FutureBuilder<String>(
-                                future: users.getDisplayNameForUser(other),
-                                builder: (context, nameSnap) {
-                                  final name = nameSnap.data ?? 'Member';
-                                  return _InboxRow(
-                                    name: name,
-                                    preview: fromMe && preview.isNotEmpty ? 'You: $preview' : preview,
-                                    // The uid initial is a stable fallback while
-                                    // the display name is still resolving.
-                                    initials: nameSnap.data != null
-                                        ? _initialsOf(nameSnap.data!)
-                                        : (other.isNotEmpty ? other[0].toUpperCase() : '?'),
-                                    time: _shortTime(updated is Timestamp ? updated.toDate() : null),
-                                    unread: _threadUnread(data, me),
-                                    // The disc keeps its own target: the row opens
-                                    // the thread, the avatar opens the person.
-                                    onAvatarTap: () => showUserProfileModal(context, userId: other),
-                                    onTap: () {
-                                      unawaited(
-                                        ExpansionAnalytics.log(
-                                          'messages_thread_opened',
-                                          entityId: other,
-                                          sourceScreen: 'messages_inbox',
-                                          attachmentType: 'dm',
-                                        ),
-                                      );
-                                      context.push('/messages/direct/$other');
-                                    },
-                                  );
-                                },
-                              );
-                            },
-                            childCount: docs.length,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                const SliverToBoxAdapter(child: SizedBox(height: 80)),
-              ],
-            ),
+              );
+              context.push('/matches');
+            },
+          ),
+          const SizedBox(width: 8),
+          // Start a conversation with anyone by name (beta ask:
+          // "there should be a way to start new messages").
+          XrIconButton(
+            icon: 'edit',
+            tooltip: 'New message',
+            onTap: () => showNewMessageSheet(context),
           ),
         ],
       ),
     );
   }
-}
 
-/// 44×44 header icon (design: 20px glyph, 1.8 stroke, white).
-class _HeaderIcon extends StatelessWidget {
-  const _HeaderIcon({required this.icon, required this.tooltip, required this.onPressed});
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onPressed;
+  Widget _title({int? unread}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(bottom: 6),
+          child: Text('Messages', style: Xr.headline),
+        ),
+        if (unread != null && unread > 0)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('$unread unread', style: Xr.captionPlain),
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 44,
-      height: 44,
-      child: IconButton(
-        padding: EdgeInsets.zero,
-        tooltip: tooltip,
-        onPressed: onPressed,
-        icon: Icon(icon, size: 20, color: Colors.white),
+    final me = FirebaseAuth.instance.currentUser?.uid;
+    const pad = EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, Xr.tabClearance);
+
+    if (me == null) {
+      return Scaffold(
+        backgroundColor: Colors.transparent,
+        body: ListView(
+          padding: pad,
+          children: [_header(), _title(), const XrEmpty('Sign in to see messages.')],
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: StreamBuilder<List<DocumentSnapshot<Map<String, dynamic>>>>(
+        stream: _dm.watchMyThreadDocs(),
+        builder: (context, snap) {
+          final docs = snap.data ?? [];
+          final children = <Widget>[_header()];
+          if (snap.hasError) {
+            children
+              ..add(_title())
+              ..add(XrEmpty('${snap.error}'));
+          } else if (docs.isEmpty && snap.connectionState == ConnectionState.waiting) {
+            children
+              ..add(_title())
+              ..add(const XrLoading());
+          } else if (docs.isEmpty) {
+            children
+              ..add(_title())
+              ..add(const XrEmpty('No conversations yet. Message someone from their card anywhere in the app.'));
+          } else {
+            final rows = <Widget>[];
+            var unreadCount = 0;
+            for (final d in docs) {
+              final data = d.data();
+              final other = _dmOtherParticipant(data?['participant_ids'] as List<dynamic>?, me);
+              if (other == null) continue;
+              final unread = _threadUnread(data, me);
+              if (unread) unreadCount++;
+              final preview = data?['last_preview'] as String? ?? '';
+              final fromMe = data?['last_sender_id'] == me;
+              final updated = data?['updated_at'];
+              rows.add(
+                FutureBuilder<({String name, String? photo})>(
+                  future: _person(other),
+                  builder: (context, p) {
+                    final name = p.data?.name ?? 'Member';
+                    return _InboxRow(
+                      uid: other,
+                      name: name,
+                      photoUrl: p.data?.photo,
+                      preview: fromMe && preview.isNotEmpty ? 'You: $preview' : preview,
+                      time: _shortTime(updated is Timestamp ? updated.toDate() : null),
+                      unread: unread,
+                      // The avatar keeps its own target: the row opens the
+                      // thread, the avatar opens the person.
+                      onAvatarTap: () => showUserProfileModal(context, userId: other),
+                      onTap: () {
+                        unawaited(
+                          ExpansionAnalytics.log(
+                            'messages_thread_opened',
+                            entityId: other,
+                            sourceScreen: 'messages_inbox',
+                            attachmentType: 'dm',
+                          ),
+                        );
+                        context.push('/messages/direct/$other');
+                      },
+                    );
+                  },
+                ),
+              );
+            }
+            children
+              ..add(_title(unread: unreadCount))
+              ..addAll(rows);
+          }
+          return ListView(padding: pad, children: children);
+        },
       ),
     );
   }
 }
 
-/// One inbox row: 48px pink disc, 14/700 name, 11px time, 13px preview,
-/// 16px vertical padding over a `.12` hairline; gold dot when unread.
+/// One `.list-row` of the inbox: avatar, name + relative time caption, and
+/// the last message — white/500 with a red ● when unread.
 class _InboxRow extends StatelessWidget {
   const _InboxRow({
+    required this.uid,
     required this.name,
+    required this.photoUrl,
     required this.preview,
-    required this.initials,
     required this.time,
     required this.unread,
     required this.onTap,
     required this.onAvatarTap,
   });
 
+  final String uid;
   final String name;
+  final String? photoUrl;
   final String preview;
-  final String initials;
   final String time;
   final bool unread;
   final VoidCallback onTap;
@@ -298,95 +258,36 @@ class _InboxRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return XrListRow(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: Color(0x1FFFFFFF))),
-        ),
-        child: Row(
+      leading: GestureDetector(
+        onTap: onAvatarTap,
+        child: XrAvatar(photoUrl: photoUrl, name: name, seed: uid),
+      ),
+      title: name,
+      titleWidget: Text.rich(
+        TextSpan(
           children: [
-            GestureDetector(
-              onTap: onAvatarTap,
-              child: Container(
-                width: 48,
-                height: 48,
-                alignment: Alignment.center,
-                decoration: const BoxDecoration(color: Ex.pink, shape: BoxShape.circle),
-                child: Text(
-                  initials,
-                  style: const TextStyle(
-                    fontFamily: Cosmic.fontFamily,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.black,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontFamily: Cosmic.fontFamily,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                      if (time.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Text(
-                          time,
-                          style: TextStyle(
-                            fontFamily: Cosmic.fontFamily,
-                            fontSize: 11,
-                            fontWeight: unread ? FontWeight.w700 : FontWeight.w400,
-                            color: unread ? Ex.gold : Ex.faint,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  if (preview.trim().isNotEmpty) ...[
-                    const SizedBox(height: 3),
-                    Text(
-                      preview,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: Cosmic.fontFamily,
-                        fontSize: 13,
-                        color: unread ? const Color(0xCCFFFFFF) : Ex.muted,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (unread) ...[
-              const SizedBox(width: 12),
-              Container(
-                width: 8,
-                height: 8,
-                decoration: const BoxDecoration(color: Ex.gold, shape: BoxShape.circle),
-              ),
-            ],
+            TextSpan(text: name, style: Xr.listTitle),
+            if (time.isNotEmpty) TextSpan(text: '   $time', style: Xr.captionPlain),
           ],
         ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       ),
+      subtitleWidget: preview.trim().isEmpty
+          ? null
+          : Text.rich(
+              TextSpan(
+                children: [
+                  if (unread) const TextSpan(text: '● ', style: TextStyle(color: Xr.alert)),
+                  TextSpan(text: preview),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: unread ? Xr.listSub.copyWith(color: Colors.white, fontWeight: FontWeight.w500) : Xr.listSub,
+            ),
     );
   }
 }

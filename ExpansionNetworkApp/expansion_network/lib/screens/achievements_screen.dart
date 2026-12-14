@@ -4,13 +4,14 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 
 import '../analytics/expansion_analytics.dart';
 import '../badge/badge_platform_utils.dart';
 import '../models/badge_definition.dart';
 import '../services/badge_repository.dart';
 import '../services/user_profile_repository.dart';
+import '../theme/expansion_redesign.dart';
+import '../widgets/expansion_back.dart';
 import '../theme/app_theme.dart';
 import '../widgets/profile_user_blocks.dart' show ProfileCertificatesPlaceholderCard;
 import '../theme/cosmic_content.dart';
@@ -42,13 +43,7 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
         appBar: AppBar(
           leading: IconButton(
             icon: const Icon(Icons.arrow_back),
-            onPressed: () {
-              if (context.canPop()) {
-                context.pop();
-              } else {
-                context.go('/commons/profile');
-              }
-            },
+            onPressed: () => backToExpansion(context),
           ),
           title: const Text('Achievements'),
           backgroundColor: Colors.transparent,
@@ -68,13 +63,7 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
           tooltip: 'Back',
           // Pushed from Profile / push notifications: pop back there. Only a
           // stack replacement (deep link) falls back to the Mortarverse.
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              context.go('/mortarverse');
-            }
-          },
+          onPressed: () => backToExpansion(context),
         ),
         title: const Text('Achievements'),
         backgroundColor: Colors.transparent,
@@ -112,7 +101,7 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
                   });
                 }
                 return ListView(
-                  padding: const EdgeInsets.all(24),
+                  padding: const EdgeInsets.fromLTRB(24, 24, 24, Xr.tabClearance), // clears the Commons shell's floating tab bar
                   children: [
                     Text(
                       'Badges will appear here once administrators publish badge definitions in Firestore (`badge_definitions`).',
@@ -127,7 +116,7 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
               }
 
               return ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, Xr.tabClearance), // clears the Commons shell's floating tab bar
                 children: [
                   _progressCard(counters),
                   const SizedBox(height: 16),

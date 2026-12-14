@@ -24,6 +24,9 @@ import '../conference/theme/conference_buttons.dart';
 import '../conference/widgets/conference_shell.dart';
 import '../mortarverse/screens/mortarverse_chooser_screen.dart';
 import '../screens/admin_events_screen.dart';
+import '../theme/expansion_redesign.dart' show XrBackBar;
+import '../widgets/expansion_back.dart';
+import '../widgets/user_profile_modal.dart' show MemberProfileScreen;
 import '../screens/admin_reports_screen.dart';
 import '../screens/auth_claim_screen.dart';
 import '../screens/auth_sign_in_screen.dart';
@@ -72,6 +75,9 @@ GlobalKey<NavigatorState> get expansionRootNavigatorKey => _rootNavigatorKey;
 
 /// Auth + main app routes. [initialLocation] is `/session` so the marketing landing does not flash before session resolves.
 GoRouter createAppRouter(AuthController auth) {
+  // Expansion back bars with nothing to pop (opened from an alert or deep
+  // link) return to the Expansion app, not the Mortarverse chooser.
+  XrBackBar.fallback = backToExpansion;
   return GoRouter(
     navigatorKey: _rootNavigatorKey,
     initialLocation: '/session',
@@ -594,6 +600,13 @@ GoRouter createAppRouter(AuthController auth) {
             child: PostDetailScreen(postId: id),
           );
         },
+      ),
+      // A member's profile (redesign `VIEWS.profile`) — opened from anywhere
+      // via [showUserProfileModal].
+      GoRoute(
+        parentNavigatorKey: _rootNavigatorKey,
+        path: '/members/:userId',
+        builder: (context, state) => MemberProfileScreen(userId: state.pathParameters['userId']!),
       ),
       GoRoute(
         parentNavigatorKey: _rootNavigatorKey,

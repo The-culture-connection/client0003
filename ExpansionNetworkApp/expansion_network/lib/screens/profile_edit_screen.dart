@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
@@ -10,10 +9,8 @@ import '../data/curriculum_onboarding_data.dart';
 import '../utils/safe_launch_url.dart';
 import '../profile/profile_edit_sections.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/app_theme.dart';
-import '../widgets/curriculum_skill_category_card.dart';
-import '../widgets/mortar_card.dart';
-import '../theme/cosmic_content.dart';
+import '../widgets/expansion_back.dart';
+import '../theme/expansion_redesign.dart';
 
 /// Edit all curriculum profile fields; loads/saves `users/{uid}`.
 class ProfileEditScreen extends StatefulWidget {
@@ -354,11 +351,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
       // Opened via a stack replacement (e.g. an old Mortarverse widget link)
       // there is nothing to pop — popping anyway threw the on-screen
       // "GoError: There is nothing to pop". Fall back to the Mortarverse.
-      if (context.canPop()) {
-        context.pop();
-      } else {
-        context.go('/mortarverse');
-      }
+      backToExpansion(context);
     } catch (e) {
       setState(() => _error = e.toString());
     } finally {
@@ -410,18 +403,19 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator(color: AppColors.primary)),
-      );
+      return const XrPage(child: XrLoading());
     }
     if (_error != null && _firstName.text.isEmpty && _lastName.text.isEmpty) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Edit Profile')),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(_error!, textAlign: TextAlign.center),
-          ),
+      return XrPage(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40),
+          children: [
+            XrBackBar(
+              title: 'Edit profile',
+              onBack: () => backToExpansion(context),
+            ),
+            XrEmpty(_error!),
+          ],
         ),
       );
     }
@@ -431,56 +425,51 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     final showAll = isFullProfileEdit(normalized);
     bool show(String id) => showAll || normalized == id;
 
-    return Scaffold(
-      body: Column(
+    return XrPage(
+      dock: XrPill(
+        label: showAll ? 'Save changes' : 'Save',
+        block: true,
+        busy: _saving,
+        onPressed: _saving ? null : _save,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Material(
-            color: Color(0xE6000000),
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back),
-                      onPressed: () => context.canPop()
-                          ? context.pop()
-                          : context.go('/mortarverse'),
-                    ),
-                    Expanded(
-                      child: Text(
-                        profileEditAppBarTitle(normalized),
-                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w500),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: _saving
-                          ? null
-                          : () async {
-                              await FirebaseAuth.instance.signOut();
-                              if (context.mounted) context.go('/');
-                            },
-                      child: const Text('Sign out'),
-                    ),
-                  ],
-                ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 0),
+            child: XrBackBar(
+              title: profileEditAppBarTitle(normalized),
+              onBack: () => backToExpansion(context),
+              trailing: XrPill(
+                label: 'Sign out',
+                kind: XrPillKind.ghost,
+                small: true,
+                onPressed: _saving
+                    ? null
+                    : () async {
+                        await FirebaseAuth.instance.signOut();
+                        if (context.mounted) context.go('/');
+                      },
               ),
             ),
           ),
-          const Divider(height: 1, color: AppColors.border),
           if (_error != null)
-            Material(
-              color: Colors.red.withValues(alpha: 0.12),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(_error!, style: const TextStyle(color: Colors.redAccent, fontSize: 13)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Xr.gutter, 0, Xr.gutter, 10),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+                decoration: BoxDecoration(
+                  color: const Color(0x29E41A28),
+                  borderRadius: BorderRadius.circular(Xr.rCtl),
+                  border: Border.all(color: const Color(0x73E41A28)),
+                ),
+                child: Text(_error!, style: const TextStyle(fontFamily: Xr.font, fontSize: 12.5, color: Colors.white)),
               ),
             ),
           Expanded(
             child: ListView(
               controller: _scrollController,
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.fromLTRB(Xr.gutter, 0, Xr.gutter, 120),
               children: [
                 if (show(ProfileEditSections.identity)) ...[
                   Center(
@@ -491,30 +480,24 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                         onTap: (_saving || _uploadingPhoto) ? null : _changePhoto,
                         child: Stack(
                           children: [
-                            ClipOval(
-                              child: _photoUrl != null
-                                  ? CachedNetworkImage(
-                                      imageUrl: _photoUrl!,
-                                      width: 96,
-                                      height: 96,
-                                      fit: BoxFit.cover,
-                                      errorWidget: (_, __, ___) => _avatarPlaceholder(),
-                                    )
-                                  : _avatarPlaceholder(),
+                            XrAvatar(
+                              photoUrl: _photoUrl,
+                              name: '${_firstName.text} ${_lastName.text}'.trim().isEmpty
+                                  ? '?'
+                                  : '${_firstName.text} ${_lastName.text}'.trim(),
+                              seed: FirebaseAuth.instance.currentUser?.uid,
+                              size: XrAvatarSize.lg,
                             ),
                             if (_uploadingPhoto)
-                              Positioned.fill(
+                              const Positioned.fill(
                                 child: ClipOval(
                                   child: ColoredBox(
                                     color: Colors.black54,
                                     child: Center(
                                       child: SizedBox(
-                                        width: 28,
-                                        height: 28,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2.5,
-                                          color: AppColors.primary,
-                                        ),
+                                        width: 26,
+                                        height: 26,
+                                        child: CircularProgressIndicator(strokeWidth: 2.5, color: Xr.accent),
                                       ),
                                     ),
                                   ),
@@ -523,10 +506,16 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                             Positioned(
                               right: 0,
                               bottom: 0,
-                              child: CircleAvatar(
-                                radius: 16,
-                                backgroundColor: AppColors.primary,
-                                child: const Icon(Icons.camera_alt, size: 16, color: AppColors.onPrimary),
+                              child: Container(
+                                width: 30,
+                                height: 30,
+                                decoration: BoxDecoration(
+                                  color: Xr.accent,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Colors.black, width: 2),
+                                ),
+                                alignment: Alignment.center,
+                                child: const XrIcon('cam', size: 15, color: Colors.white),
                               ),
                             ),
                           ],
@@ -535,98 +524,92 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Center(
-                    child: Text(
-                      _uploadingPhoto ? 'Uploading photo…' : 'Tap the photo to change it',
-                      style: TextStyle(fontSize: 12, color: AppColors.mutedForeground.withValues(alpha: 0.8)),
-                    ),
+                  Text(
+                    _uploadingPhoto ? 'Uploading photo…' : 'Tap the photo to change it',
+                    textAlign: TextAlign.center,
+                    style: Xr.captionPlain,
                   ),
-                  const SizedBox(height: 24),
                   _blockTitle(context, 'Identity & location', _keyIdentity),
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(child: _field('First name', _firstName)),
+                      Expanded(child: _field('First name', _firstName, capitalization: TextCapitalization.words)),
                       const SizedBox(width: 12),
-                      Expanded(child: _field('Last name', _lastName)),
+                      Expanded(child: _field('Last name', _lastName, capitalization: TextCapitalization.words)),
                     ],
                   ),
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(child: _field('City', _city)),
+                      Expanded(child: _field('City', _city, capitalization: TextCapitalization.words)),
                       const SizedBox(width: 12),
-                      Expanded(child: _field('State (or metro)', _state)),
+                      Expanded(child: _field('State (or metro)', _state, capitalization: TextCapitalization.words)),
                     ],
                   ),
-                  Text('Cohort', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-                  RadioListTile<bool>(
-                    title: const Text('I am in a cohort'),
-                    value: false,
-                    groupValue: _notInCohort,
-                    onChanged: _saving ? null : (v) => setState(() => _notInCohort = false),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                  RadioListTile<bool>(
-                    title: const Text('Not in a cohort'),
-                    value: true,
-                    groupValue: _notInCohort,
-                    onChanged: _saving ? null : (v) => setState(() => _notInCohort = true),
-                    contentPadding: EdgeInsets.zero,
+                  const XrLabel('Cohort'),
+                  IgnorePointer(
+                    ignoring: _saving,
+                    child: XrSegments(
+                      labels: const ['I am in a cohort', 'Not in a cohort'],
+                      index: _notInCohort ? 1 : 0,
+                      onSelect: (i) => setState(() => _notInCohort = i == 1),
+                    ),
                   ),
                   if (!_notInCohort) _field('Cohort ID', _cohortId),
                   _field('Bio', _bio, maxLines: 4),
                   _field('Profession', _profession),
                   _field('Business or Company name', _company),
-                  InputDecorator(
-                    decoration: const InputDecoration(labelText: 'Email', border: OutlineInputBorder()),
-                    child: Text(email.isEmpty ? '—' : email, style: const TextStyle(color: AppColors.mutedForeground)),
+                  const XrLabel('Email'),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+                    decoration: BoxDecoration(
+                      color: const Color(0x05FFFFFF),
+                      borderRadius: BorderRadius.circular(Xr.rCtl),
+                      border: Border.all(color: Xr.hair),
+                    ),
+                    child: Text(email.isEmpty ? '—' : email, style: Xr.input.copyWith(color: Xr.muted)),
                   ),
-                  const SizedBox(height: 24),
                 ],
                 if (show(ProfileEditSections.goals)) ...[
                   _blockTitle(context, 'Business goals', _keyGoals),
                   _whyWeAsk(),
-                  MortarCard(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: Cosmic.chipRadius,
-                      side: const BorderSide(color: AppColors.border),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        children: kBusinessGoals.map((g) {
-                          return CheckboxListTile(
-                            value: _selectedGoals.contains(g),
-                            onChanged: _saving
+                  XrChip(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < kBusinessGoals.length; i++)
+                          XrListRow(
+                            leading: XrCheck(on: _selectedGoals.contains(kBusinessGoals[i])),
+                            title: kBusinessGoals[i],
+                            titleWidget: Text(kBusinessGoals[i], style: Xr.listTitle.copyWith(fontWeight: FontWeight.w400, height: 1.35)),
+                            last: i == kBusinessGoals.length - 1,
+                            onTap: _saving
                                 ? null
-                                : (_) => setState(() {
+                                : () => setState(() {
+                                      final g = kBusinessGoals[i];
                                       if (_selectedGoals.contains(g)) {
                                         _selectedGoals.remove(g);
                                       } else {
                                         _selectedGoals.add(g);
                                       }
                                     }),
-                            title: Text(g, style: const TextStyle(height: 1.35)),
-                            controlAffinity: ListTileControlAffinity.leading,
-                            contentPadding: EdgeInsets.zero,
-                          );
-                        }).toList(),
-                      ),
+                          ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 24),
                 ],
                 if (show(ProfileEditSections.skillsConfident)) ...[
                   _blockTitle(context, 'Skills you’re confident in', _keyConfident),
                   _whyWeAsk(),
                   Text(
-                    'Minimum $_minSkills skills. Expand a category to select.',
-                    style: const TextStyle(fontSize: 12, color: AppColors.mutedForeground),
+                    'Minimum $_minSkills skills · ${_confidentSkills.length} picked. Expand a category to select.',
+                    style: Xr.captionPlain,
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   for (final cat in kCurriculumSkillCategories)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: CurriculumSkillCategoryCard(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _XrSkillCategory(
                         category: cat,
                         expanded: _expandedOfferedCategoryTitle == cat.title,
                         selectedSkills: _confidentSkills,
@@ -643,20 +626,19 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                         }),
                       ),
                     ),
-                  const SizedBox(height: 8),
                 ],
                 if (show(ProfileEditSections.skillsDesired)) ...[
                   _blockTitle(context, 'Skills you want to acquire', _keyDesired),
                   _whyWeAsk(),
                   Text(
-                    'Minimum $_minSkills skills.',
-                    style: const TextStyle(fontSize: 12, color: AppColors.mutedForeground),
+                    'Minimum $_minSkills skills · ${_desiredSkills.length} picked.',
+                    style: Xr.captionPlain,
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   for (final cat in kCurriculumSkillCategories)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: CurriculumSkillCategoryCard(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _XrSkillCategory(
                         category: cat,
                         expanded: _expandedSeekingCategoryTitle == cat.title,
                         selectedSkills: _desiredSkills,
@@ -673,50 +655,44 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                         }),
                       ),
                     ),
-                  const SizedBox(height: 8),
                 ],
                 if (show(ProfileEditSections.industry)) ...[
                   _blockTitle(context, 'Tribe', _keyIndustry),
                   _whyWeAsk(),
-                  MortarCard(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: Cosmic.chipRadius,
-                      side: const BorderSide(color: AppColors.border),
-                    ),
-                    child: Column(
-                      children: kIndustries.map((ind) {
-                        return RadioListTile<String>(
-                          title: Text(ind, style: const TextStyle(height: 1.2)),
-                          value: ind,
-                          groupValue: _selectedIndustry,
-                          onChanged: _saving ? null : (v) => setState(() => _selectedIndustry = v),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-                        );
-                      }).toList(),
-                    ),
+                  XrTags(
+                    children: [
+                      for (final ind in kIndustries)
+                        Semantics(
+                          selected: _selectedIndustry == ind,
+                          button: true,
+                          child: XrTag(
+                            ind,
+                            on: _selectedIndustry == ind,
+                            onTap: _saving ? null : () => setState(() => _selectedIndustry = ind),
+                          ),
+                        ),
+                    ],
                   ),
-                  const SizedBox(height: 24),
                 ],
                 if (show(ProfileEditSections.work)) ...[
                   _blockTitle(context, 'Ideal work structure', _keyWork),
                   _whyWeAsk(),
-                  MortarCard(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: Cosmic.chipRadius,
-                      side: const BorderSide(color: AppColors.border),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
+                  XrChip(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        activeTrackColor: Xr.accent,
+                        inactiveTrackColor: const Color(0x24FFFFFF),
+                        thumbColor: Colors.white,
+                        overlayColor: const Color(0x29E41A28),
+                        activeTickMarkColor: Colors.transparent,
+                        inactiveTickMarkColor: Colors.transparent,
+                        trackHeight: 4,
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('Flexibility', style: TextStyle(fontWeight: FontWeight.w600)),
-                              Text(flexibilityLabel(_flexibility), style: const TextStyle(fontSize: 13, color: AppColors.mutedForeground)),
-                            ],
-                          ),
+                          _sliderHeader('Flexibility', flexibilityLabel(_flexibility)),
                           Slider(
                             value: _flexibility.toDouble(),
                             min: 1,
@@ -724,13 +700,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                             divisions: 9,
                             onChanged: _saving ? null : (v) => setState(() => _flexibility = v.round()),
                           ),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('Weekly hours', style: TextStyle(fontWeight: FontWeight.w600)),
-                              Text('$_weeklyHours h/wk', style: const TextStyle(fontSize: 13, color: AppColors.mutedForeground)),
-                            ],
-                          ),
+                          _sliderHeader('Weekly hours', '$_weeklyHours h/wk'),
                           Slider(
                             value: _weeklyHours.toDouble(),
                             min: 20,
@@ -740,13 +710,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                                 ? null
                                 : (v) => setState(() => _weeklyHours = (v / 5).round() * 5),
                           ),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('Ownership', style: TextStyle(fontWeight: FontWeight.w600)),
-                              Text(ownershipLabel(_ownership), style: const TextStyle(fontSize: 13, color: AppColors.mutedForeground)),
-                            ],
-                          ),
+                          _sliderHeader('Ownership', ownershipLabel(_ownership)),
                           Slider(
                             value: _ownership.toDouble(),
                             min: 1,
@@ -758,15 +722,14 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 24),
                 ],
                 if (show(ProfileEditSections.links)) ...[
                   _blockTitle(context, 'Profile links', _keyLinks),
-                  _field('LinkedIn URL', _linkedin),
-                  _field('Portfolio URL', _portfolio),
-                  _field('Instagram', _instagram),
-                  _field('Facebook', _facebook),
-                  _field('TikTok', _tiktok),
+                  _field('LinkedIn URL', _linkedin, keyboardType: TextInputType.url, capitalization: TextCapitalization.none),
+                  _field('Portfolio URL', _portfolio, keyboardType: TextInputType.url, capitalization: TextCapitalization.none),
+                  _field('Instagram', _instagram, capitalization: TextCapitalization.none),
+                  _field('Facebook', _facebook, capitalization: TextCapitalization.none),
+                  _field('TikTok', _tiktok, capitalization: TextCapitalization.none),
                 ],
                 // Account deletion, required in-app by App Store Guideline
                 // 5.1.1(v). Shown on the full profile edit only — a deep link
@@ -774,34 +737,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                 // has no business offering to delete the account.
                 if (showAll) _privacyPolicyLink(context),
                 if (showAll) _dangerZone(context),
-                const SizedBox(height: 32),
               ],
-            ),
-          ),
-          Material(
-            color: Color(0xE6000000),
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      padding: const EdgeInsets.all(16),
-                    ),
-                    onPressed: _saving ? null : _save,
-                    child: _saving
-                        ? const SizedBox(
-                            height: 22,
-                            width: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.onPrimary),
-                          )
-                        : Text(showAll ? 'Save changes' : 'Save'),
-                  ),
-                ),
-              ),
             ),
           ),
         ],
@@ -809,80 +745,62 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     );
   }
 
-  /// Bottom-of-page destructive section. Deliberately understated — it opens a
-  /// screen that explains the consequences and takes a typed confirmation, so
-  /// this button itself does nothing irreversible.
+  Widget _sliderHeader(String label, String value) {
+    return Row(
+      children: [
+        Expanded(child: Text(label, style: Xr.strongSmall)),
+        Text(value, style: Xr.captionPlain.copyWith(fontSize: 12)),
+      ],
+    );
+  }
+
   /// In-app route to the published privacy policy. Google Play expects the
   /// policy to be reachable from inside the app as well as from the listing.
   Widget _privacyPolicyLink(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(top: 32),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          onPressed: () => safeLaunchExternalUrl(
-            Uri.parse(AppLinks.privacyPolicy),
-            messengerContext: context,
-            userFailureMessage: 'Could not open the privacy policy.',
-          ),
-          style: TextButton.styleFrom(
-            foregroundColor: AppColors.mutedForeground,
-            padding: EdgeInsets.zero,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          icon: const Icon(Icons.privacy_tip_outlined, size: 16),
-          label: const Text(
-            'Privacy policy',
-            style: TextStyle(fontSize: 13, decoration: TextDecoration.underline),
-          ),
+      padding: const EdgeInsets.only(top: 28),
+      child: XrListRow(
+        leading: const XrIcon('lock', color: Xr.accentText),
+        title: 'Privacy policy',
+        trailing: const XrIcon('chev', size: 18, color: Xr.muted),
+        last: true,
+        onTap: () => safeLaunchExternalUrl(
+          Uri.parse(AppLinks.privacyPolicy),
+          messengerContext: context,
+          userFailureMessage: 'Could not open the privacy policy.',
         ),
       ),
     );
   }
 
+  /// Bottom-of-page destructive section. Deliberately understated — it opens a
+  /// screen that explains the consequences and takes a typed confirmation, so
+  /// this button itself does nothing irreversible.
   Widget _dangerZone(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(top: 40),
+      padding: const EdgeInsets.only(top: 24),
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          border: Border.all(color: const Color(0xFFB3261E).withValues(alpha: 0.35)),
-          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0x59E41A28)),
+          borderRadius: BorderRadius.circular(Xr.rChip),
         ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'Delete account',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-            ),
+            const Text('Delete account', style: Xr.strongSmall),
             const SizedBox(height: 6),
             const Text(
               'Permanently delete your MORTAR account and your data. This '
               'cannot be undone.',
-              style: TextStyle(
-                fontSize: 13,
-                height: 1.4,
-                color: AppColors.mutedForeground,
-              ),
+              style: Xr.bodyText,
             ),
             const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFFFF8B95),
-                  side: BorderSide(
-                      color: const Color(0xFFB3261E).withValues(alpha: 0.6)),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-                onPressed: _saving
-                    ? null
-                    : () => context.push('/profile/delete-account'),
-                icon: const Icon(Icons.delete_forever_rounded, size: 18),
-                label: const Text('Delete my account',
-                    style: TextStyle(fontWeight: FontWeight.w600)),
-              ),
+            XrPill(
+              label: 'Delete my account',
+              kind: XrPillKind.ghost,
+              block: true,
+              onPressed: _saving ? null : () => context.push('/profile/delete-account'),
             ),
           ],
         ),
@@ -890,32 +808,11 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     );
   }
 
-  Widget _avatarPlaceholder() {
-    return Container(
-      width: 96,
-      height: 96,
-      color: AppColors.secondary,
-      alignment: Alignment.center,
-      child: const Icon(Icons.person, size: 48, color: AppColors.mutedForeground),
-    );
-  }
-
   Widget _blockTitle(BuildContext context, String title, GlobalKey key) {
-    return Padding(
-      key: key,
-      padding: const EdgeInsets.only(bottom: 12),
-      // Uppercase + tracking, matching the app's section-header idiom. Also a
-      // deliberate fix for "the I in Identity looks like another character":
-      // Poppins' bar-like capital I reads fine inside an all-caps word, where
-      // in title case it looked like a stray lowercase L.
-      child: Text(
-        title.toUpperCase(),
-        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-              letterSpacing: 1.4,
-            ),
-      ),
-    );
+    // Uppercase + tracking (XrSection). Also a deliberate fix for "the I in
+    // Identity looks like another character": Poppins' bar-like capital I
+    // reads fine inside an all-caps word.
+    return XrSection(title, key: key);
   }
 
   /// One reusable line telling members why survey-style sections exist.
@@ -924,29 +821,117 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
       padding: EdgeInsets.only(bottom: 12),
       child: Text(
         'Why we ask: this helps us match you with relevant people, events, and resources.',
-        style: TextStyle(
-          fontSize: 12,
-          color: AppColors.mutedForeground,
-          fontStyle: FontStyle.italic,
-          height: 1.35,
-        ),
+        style: Xr.caption,
       ),
     );
   }
 
-  Widget _field(String label, TextEditingController c, {int maxLines = 1}) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: TextField(
-        controller: c,
-        maxLines: maxLines,
-        enabled: !_saving,
-        keyboardType: maxLines > 1 ? TextInputType.multiline : TextInputType.text,
-        decoration: InputDecoration(labelText: label, alignLabelWithHint: maxLines > 1),
+  Widget _field(
+    String label,
+    TextEditingController c, {
+    int maxLines = 1,
+    TextInputType? keyboardType,
+    TextCapitalization capitalization = TextCapitalization.sentences,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        XrLabel(label),
+        if (maxLines > 1)
+          IgnorePointer(
+            ignoring: _saving,
+            child: XrTextArea(controller: c, minLines: maxLines, maxLines: maxLines + 6),
+          )
+        else
+          XrInput(
+            controller: c,
+            readOnly: _saving,
+            keyboardType: keyboardType ?? TextInputType.text,
+            textCapitalization: capitalization,
+          ),
+      ],
+    );
+  }
+}
+
+/// Expandable skill category (same UX as onboarding: tap the header to open,
+/// tap a skill to toggle) drawn as an `.chip` with `.tag` toggles.
+class _XrSkillCategory extends StatelessWidget {
+  const _XrSkillCategory({
+    required this.category,
+    required this.expanded,
+    required this.selectedSkills,
+    required this.onHeaderTap,
+    required this.onSkillToggle,
+  });
+
+  final CurriculumSkillCategory category;
+  final bool expanded;
+  final Set<String> selectedSkills;
+  final VoidCallback onHeaderTap;
+  final void Function(String skill) onSkillToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final picked = category.skills.where(selectedSkills.contains).length;
+    return XrChip(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: onHeaderTap,
+            borderRadius: BorderRadius.circular(Xr.rChip),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (picked > 0) ...[
+                          XrEyebrow('$picked picked'),
+                          const SizedBox(height: 4),
+                        ],
+                        Text(category.title, style: Xr.listTitle),
+                        const SizedBox(height: 4),
+                        Text(category.description, style: Xr.listSub),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: XrIcon(expanded ? 'chevd' : 'plus', size: 20, color: Colors.white),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+              child: XrTags(
+                children: [
+                  for (final skill in category.skills)
+                    Semantics(
+                      selected: selectedSkills.contains(skill),
+                      button: true,
+                      child: XrTag(
+                        skill,
+                        on: selectedSkills.contains(skill),
+                        icon: selectedSkills.contains(skill) ? 'check' : null,
+                        onTap: () => onSkillToggle(skill),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }
-
 }
 
 String? _s(dynamic v) {

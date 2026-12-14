@@ -6,12 +6,12 @@ import 'package:go_router/go_router.dart';
 import '../analytics/expansion_analytics.dart';
 import '../models/feed_post.dart';
 import '../services/feed_posts_repository.dart';
-import '../theme/app_theme.dart';
+import '../theme/expansion_redesign.dart';
 import '../utils/content_action_guard.dart';
 import '../widgets/feed_post_card.dart';
-import '../theme/cosmic_content.dart';
 
 /// Full community post feed (`feed_posts`), separate from the Events tab.
+/// Pushed screen: [XrPage] + [XrBackBar] over a list of `.w-post` cards.
 class SocialFeedScreen extends StatefulWidget {
   const SocialFeedScreen({super.key});
 
@@ -20,6 +20,8 @@ class SocialFeedScreen extends StatefulWidget {
 }
 
 class _SocialFeedScreenState extends State<SocialFeedScreen> {
+  final _repo = FeedPostsRepository();
+
   @override
   void initState() {
     super.initState();
@@ -28,100 +30,68 @@ class _SocialFeedScreenState extends State<SocialFeedScreen> {
     });
   }
 
+  Future<void> _create() async {
+    if (await blockContentActionIfSuspended(context, blockedSurfaceEvent: 'feed_post_create_blocked_suspended')) {
+      return;
+    }
+    if (mounted) unawaited(context.push('/feed/post/create'));
+  }
+
   @override
   Widget build(BuildContext context) {
-    final repo = FeedPostsRepository();
-
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: Column(
+    return XrPage(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Material(
-            color: Color(0xE6000000),
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back),
-                      onPressed: () => context.pop(),
-                    ),
-                    Expanded(
-                      child: Text(
-                        'Posts',
-                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.foreground,
-                            ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 0),
+            child: XrBackBar(
+              title: 'Posts',
+              onBack: () => context.canPop() ? context.pop() : context.go('/home'),
+              trailing: XrIconButton(icon: 'plus', tooltip: 'New post', onTap: _create),
             ),
           ),
-          const Divider(height: 1, color: AppColors.border),
           Expanded(
             child: StreamBuilder<List<FeedPost>>(
-              stream: repo.watchPosts(limit: 100),
+              stream: _repo.watchPosts(limit: 100),
               builder: (context, snap) {
                 if (snap.hasError) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        'Could not load posts.\n${snap.error}',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: AppColors.mutedForeground),
-                      ),
-                    ),
+                  return ListView(
+                    padding: const EdgeInsets.symmetric(horizontal: Xr.gutter),
+                    children: [XrEmpty('Could not load posts.\n${snap.error}')],
                   );
                 }
-                if (!snap.hasData) {
-                  return const Center(child: CircularProgressIndicator(color: AppColors.primary));
-                }
+                if (!snap.hasData) return const XrLoading();
                 final posts = snap.data!;
                 if (posts.isEmpty) {
-                  return const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text(
-                        'No posts yet. Tap + to share an update.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppColors.mutedForeground),
+                  return ListView(
+                    padding: const EdgeInsets.symmetric(horizontal: Xr.gutter),
+                    children: [
+                      XrEmpty(
+                        'No posts yet. Share the first update.',
+                        action: XrPill(label: 'New post', small: true, onPressed: _create),
                       ),
-                    ),
+                    ],
                   );
                 }
                 return ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+                  padding: EdgeInsets.fromLTRB(Xr.gutter, 0, Xr.gutter, 40 + MediaQuery.paddingOf(context).bottom),
                   itemCount: posts.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 12),
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, i) {
                     final p = posts[i];
-                    return Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.glassFill,
-                        borderRadius: Cosmic.chipRadius,
-                        border: Border.all(color: AppColors.border),
-                      ),
-                      child: FeedPostCard(
-                        post: p,
-                        compact: false,
-                        onOpenPost: () {
-                          unawaited(
-                            ExpansionAnalytics.log(
-                              'social_feed_post_opened',
-                              entityId: p.id,
-                              sourceScreen: 'social_feed',
-                            ),
-                          );
-                          context.push('/feed/post/${p.id}');
-                        },
-                      ),
+                    return FeedPostCard(
+                      post: p,
+                      onOpenPost: () {
+                        unawaited(
+                          ExpansionAnalytics.log(
+                            'social_feed_post_opened',
+                            entityId: p.id,
+                            sourceScreen: 'social_feed',
+                          ),
+                        );
+                        context.push('/feed/post/${p.id}');
+                      },
                     );
                   },
                 );
@@ -129,17 +99,6 @@ class _SocialFeedScreenState extends State<SocialFeedScreen> {
             ),
           ),
         ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () async {
-          if (await blockContentActionIfSuspended(context, blockedSurfaceEvent: 'feed_post_create_blocked_suspended')) {
-            return;
-          }
-          if (context.mounted) context.push('/feed/post/create');
-        },
-        backgroundColor: AppColors.primary,
-        foregroundColor: AppColors.onPrimary,
-        child: const Icon(Icons.add),
       ),
     );
   }

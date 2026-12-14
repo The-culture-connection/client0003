@@ -6,9 +6,8 @@ import 'package:video_player/video_player.dart';
 
 import '../analytics/expansion_analytics.dart';
 import '../models/mortar_info_post.dart';
-import '../theme/app_theme.dart';
+import '../theme/expansion_redesign.dart';
 import '../utils/safe_launch_url.dart';
-import '../theme/cosmic_content.dart';
 
 String mortarInfoRelativeTime(DateTime? at) {
   if (at == null) return 'Recently';
@@ -26,7 +25,9 @@ String? _linkHost(String? url) {
   return Uri.tryParse(url.trim())?.host;
 }
 
-/// LinkedIn-style post surface for Mortar Info (home preview or full detail).
+/// A MORTAR HQ announcement in the Expansion redesign kit — a `.panel` with
+/// the MORTAR byline, title, body, newsletter link and media (MORTAR feed row
+/// or full detail).
 class MortarInfoFeedTile extends StatelessWidget {
   const MortarInfoFeedTile({
     super.key,
@@ -41,134 +42,65 @@ class MortarInfoFeedTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final card = Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: AppColors.glassFill,
-        borderRadius: Cosmic.chipRadius,
-        border: Border.all(color: scheme.outline.withValues(alpha: 0.5)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.25),
-            blurRadius: 8,
-            offset: const Offset(0, 1),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                CircleAvatar(
-                  radius: compact ? 20 : 24,
-                  backgroundColor: AppColors.primary,
-                  child: Text(
-                    'M',
-                    style: TextStyle(
-                      color: AppColors.onPrimary,
-                      fontWeight: FontWeight.w700,
-                      fontSize: compact ? 15 : 17,
+    return XrPanel(
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+      onTap: onOpenDetail,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const XrAvatar(name: 'MORTAR', seed: 'mortar', size: XrAvatarSize.sm),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('MORTAR', style: Xr.listTitle),
+                    SizedBox(height: 2),
+                    Text(
+                      'Alumni Network · Official update',
+                      style: Xr.listSub,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'MORTAR',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 14,
-                                height: 1.2,
-                                color: scheme.onSurface,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            mortarInfoRelativeTime(post.createdAt),
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: scheme.onSurface.withValues(alpha: 0.65),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Alumni Network · Official update',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: scheme.onSurface.withValues(alpha: 0.55),
-                          height: 1.2,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (post.title.trim().isNotEmpty) ...[
-              Text(
-                post.title.trim(),
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 15,
-                  height: 1.35,
-                  color: scheme.onSurface,
+                  ],
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(width: 10),
+              Text(mortarInfoRelativeTime(post.createdAt), style: Xr.caption),
             ],
+          ),
+          const SizedBox(height: 14),
+          if (post.title.trim().isNotEmpty) ...[
+            Text(
+              post.title.trim(),
+              style: compact ? Xr.wTitle : Xr.h2.copyWith(fontSize: 18),
+            ),
+            const SizedBox(height: 6),
+          ],
+          if (post.body.trim().isNotEmpty)
             Text(
               post.body.trim(),
               maxLines: compact ? 4 : null,
               overflow: compact ? TextOverflow.ellipsis : TextOverflow.visible,
-              style: TextStyle(
-                fontSize: 14,
-                height: 1.45,
-                color: scheme.onSurface.withValues(alpha: 0.92),
-              ),
+              style: Xr.bodyText,
             ),
-            if (post.hasNewsletterLink) ...[
-              const SizedBox(height: 10),
-              _NewsletterLinkCard(
-                postId: post.id,
-                url: post.newsletterUrl!.trim(),
-                label: post.newsletterLabel,
-                compact: compact,
-              ),
-            ],
-            if (post.media.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              _MediaStrip(media: post.media, compact: compact),
-            ],
+          if (post.hasNewsletterLink) ...[
+            const SizedBox(height: 12),
+            _NewsletterLinkCard(
+              postId: post.id,
+              url: post.newsletterUrl!.trim(),
+              label: post.newsletterLabel,
+            ),
           ],
-        ),
+          if (post.media.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _MediaStrip(media: post.media, compact: compact),
+          ],
+        ],
       ),
     );
-
-    if (onOpenDetail != null) {
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onOpenDetail,
-          borderRadius: Cosmic.chipRadius,
-          child: card,
-        ),
-      );
-    }
-    return card;
   }
 }
 
@@ -177,13 +109,11 @@ class _NewsletterLinkCard extends StatelessWidget {
     required this.postId,
     required this.url,
     this.label,
-    required this.compact,
   });
 
   final String postId;
   final String url;
   final String? label;
-  final bool compact;
 
   Future<void> _open(BuildContext context) async {
     final uri = Uri.tryParse(url);
@@ -205,58 +135,33 @@ class _NewsletterLinkCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final host = _linkHost(url) ?? url;
     final title = (label != null && label!.trim().isNotEmpty) ? label!.trim() : 'Newsletter & resources';
 
-    return Material(
-      color: AppColors.secondary,
-      borderRadius: Cosmic.chipRadius,
-      child: InkWell(
-        onTap: () => _open(context),
-        borderRadius: Cosmic.chipRadius,
-        child: Container(
-          width: double.infinity,
-          padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12, vertical: compact ? 10 : 12),
-          decoration: BoxDecoration(
-            borderRadius: Cosmic.chipRadius,
-            border: Border.all(color: scheme.outline.withValues(alpha: 0.45)),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.newspaper_outlined, size: compact ? 28 : 32, color: AppColors.primary),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      host,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: scheme.onSurface.withValues(alpha: 0.6),
-                      ),
-                    ),
-                  ],
+    return XrChip(
+      onTap: () => _open(context),
+      child: Row(
+        children: [
+          const XrIcon('doc', color: Xr.accentText),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Xr.strongSmall.copyWith(fontSize: 13),
                 ),
-              ),
-              Icon(Icons.open_in_new, size: 16, color: scheme.onSurface.withValues(alpha: 0.55)),
-            ],
+                const SizedBox(height: 2),
+                Text(host, maxLines: 1, overflow: TextOverflow.ellipsis, style: Xr.listSub),
+              ],
+            ),
           ),
-        ),
+          const SizedBox(width: 10),
+          const XrIcon('chev', size: 16, color: Xr.muted),
+        ],
       ),
     );
   }
@@ -268,6 +173,18 @@ class _MediaStrip extends StatelessWidget {
   final List<MortarInfoMediaItem> media;
   final bool compact;
 
+  static final _radius = BorderRadius.circular(Xr.rChip);
+
+  static Widget _spinner() => const Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2, color: Xr.accent),
+        ),
+      );
+
+  static Widget _broken() => const Center(child: XrIcon('image', size: 24, color: Xr.muted));
+
   @override
   Widget build(BuildContext context) {
     // Tall cap so portrait / logo art shows in full (contain), not cropped like cover.
@@ -276,7 +193,7 @@ class _MediaStrip extends StatelessWidget {
     if (media.length == 1) {
       final m = media.first;
       return ClipRRect(
-        borderRadius: Cosmic.chipRadius,
+        borderRadius: _radius,
         child: ColoredBox(
           color: const Color(0x0DFFFFFF),
           child: SizedBox(
@@ -290,14 +207,8 @@ class _MediaStrip extends StatelessWidget {
                     width: double.infinity,
                     height: singleMaxH,
                     alignment: Alignment.center,
-                    placeholder: (_, __) => const Center(
-                      child: SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
-                      ),
-                    ),
-                    errorWidget: (_, __, ___) => const Center(child: Icon(Icons.broken_image_outlined)),
+                    placeholder: (_, _) => _spinner(),
+                    errorWidget: (_, _, _) => _broken(),
                   ),
           ),
         ),
@@ -309,12 +220,12 @@ class _MediaStrip extends StatelessWidget {
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: media.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, i) {
           final m = media[i];
           final w = compact ? 220.0 : 300.0;
           return ClipRRect(
-            borderRadius: Cosmic.chipRadius,
+            borderRadius: _radius,
             child: ColoredBox(
               color: const Color(0x0DFFFFFF),
               child: SizedBox(
@@ -328,14 +239,8 @@ class _MediaStrip extends StatelessWidget {
                         width: w,
                         height: carouselH,
                         alignment: Alignment.center,
-                        placeholder: (_, __) => const Center(
-                          child: SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
-                          ),
-                        ),
-                        errorWidget: (_, __, ___) => const Icon(Icons.broken_image_outlined),
+                        placeholder: (_, _) => _spinner(),
+                        errorWidget: (_, _, _) => _broken(),
                       ),
               ),
             ),
@@ -416,17 +321,18 @@ class _MortarInlineVideoState extends State<_MortarInlineVideo> {
   Widget build(BuildContext context) {
     if (_failed) {
       return ColoredBox(
-        color: AppColors.secondary,
+        color: const Color(0x0DFFFFFF),
         child: Center(
-          child: TextButton.icon(
+          child: XrPill(
+            label: 'Open video',
+            kind: XrPillKind.ghost,
+            small: true,
             onPressed: () {
               final u = Uri.tryParse(widget.url);
               if (u != null) {
                 safeLaunchExternalUrl(u, messengerContext: context, userFailureMessage: 'Could not open video');
               }
             },
-            icon: const Icon(Icons.open_in_new),
-            label: const Text('Open video'),
           ),
         ),
       );
@@ -440,7 +346,7 @@ class _MortarInlineVideoState extends State<_MortarInlineVideo> {
           child: SizedBox(
             width: 28,
             height: 28,
-            child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+            child: CircularProgressIndicator(strokeWidth: 2, color: Xr.accent),
           ),
         ),
       );

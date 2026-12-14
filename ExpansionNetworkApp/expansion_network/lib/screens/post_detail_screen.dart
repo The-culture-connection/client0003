@@ -1,17 +1,19 @@
 import 'dart:async';
 
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../analytics/expansion_analytics.dart';
 import '../models/feed_post.dart';
+import '../profile/profile_utils.dart';
 import '../services/feed_posts_repository.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/cosmic.dart';
-import '../theme/expansion_board.dart';
+import '../theme/expansion_redesign.dart';
 import '../utils/relative_time.dart';
-import '../widgets/poster_profile_avatar.dart';
+import '../widgets/feed_post_card.dart';
 import '../widgets/user_profile_modal.dart';
 
 class PostDetailScreen extends StatefulWidget {
@@ -196,341 +198,241 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
     }
   }
 
+  Future<void> _deletePost() async {
+    final ok = await confirmDeleteFeedPost(context);
+    if (ok != true || !mounted) return;
+    try {
+      await _posts.deletePost(widget.postId);
+      unawaited(
+        ExpansionAnalytics.log(
+          'feed_post_delete_confirmed',
+          entityId: widget.postId,
+          sourceScreen: 'post_detail',
+        ),
+      );
+      if (!mounted) return;
+      showXrToast(context, 'Post deleted');
+      _close();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+  }
+
+  void _close() => context.canPop() ? context.pop() : context.go('/feed');
+
   @override
   Widget build(BuildContext context) {
-    // Claude Design "Current app style" › AppPostDetail.dc.html.
+    // No post-detail screen in the mockup: built from kit parts like the
+    // other detail screens — XrBackBar, author row, body, image, like /
+    // reply counts, replies as `.chip`s and an XrComposer reply bar.
     final post = _post;
-    final replyHint = _replyParentId == null
-        ? 'Write a reply…'
-        : 'Reply to comment…';
+    final me = FirebaseAuth.instance.currentUser?.uid;
+    final isAuthor = post != null && me != null && me == post.authorId;
+    final replyHint = _replyParentId == null ? 'Write a reply…' : 'Reply to comment…';
 
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: Stack(
+    final Widget content;
+    if (_loading) {
+      content = const XrLoading();
+    } else if (_error != null) {
+      content = XrEmpty(_error!);
+    } else if (post == null) {
+      content = const SizedBox.shrink();
+    } else {
+      content = _buildPost(post);
+    }
+
+    return XrPage(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const ExRedPlanet(),
-          Column(
-            children: [
-              SafeArea(
-                bottom: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 0),
-                  child: Row(
-                    children: [
-                      ExBackButton(
-                        onTap: () =>
-                            context.canPop() ? context.pop() : context.go('/feed'),
-                      ),
-                    ],
-                  ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 24),
+              children: [
+                XrBackBar(
+                  title: 'Post',
+                  onBack: _close,
+                  trailing: isAuthor
+                      ? XrIconButton(
+                          icon: 'more',
+                          tooltip: 'Post options',
+                          onTap: () => showXrMenu(
+                            context,
+                            items: [
+                              XrMenuItem(icon: 'x', label: 'Delete post', destructive: true, onTap: _deletePost),
+                            ],
+                          ),
+                        )
+                      : null,
                 ),
-              ),
-              Expanded(
-                child: _loading
-                    ? const Center(child: CircularProgressIndicator(color: Colors.white))
-                    : _error != null
-                        ? Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Text(_error!, style: Ex.lede, textAlign: TextAlign.center),
-                            ),
-                          )
-                        : post == null
-                            ? const SizedBox.shrink()
-                            : Column(
-                                children: [
-                                  Expanded(
-                                    child: ListView(
-                                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-                                      children: [
-                                        if (post.postCategory.trim().isNotEmpty) ...[
-                                          ExEyebrow(post.postCategory.trim(), color: Ex.tealLight),
-                                          const SizedBox(height: 8),
-                                        ],
-                                        if (post.postTitle.trim().isNotEmpty) ...[
-                                          Text(post.postTitle.trim(), style: _PD.title),
-                                          const SizedBox(height: 18),
-                                        ] else if (post.postCategory.trim().isNotEmpty)
-                                          const SizedBox(height: 10),
-                                        Row(
-                                          children: [
-                                            PosterProfileAvatar(
-                                              userId: post.authorId,
-                                              displayNameHint: post.authorName,
-                                              radius: 20,
-                                            ),
-                                            const SizedBox(width: 10),
-                                            Expanded(
-                                              child: InkWell(
-                                                onTap: post.authorId.isEmpty
-                                                    ? null
-                                                    : () => showUserProfileModal(context, userId: post.authorId),
-                                                child: Column(
-                                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text(
-                                                      _displayAuthorNameForId(post.authorId, post.authorName),
-                                                      style: _PD.authorName,
-                                                    ),
-                                                    Text(
-                                                      formatRelativeTime(post.createdAt),
-                                                      style: _PD.authorMeta,
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        if (post.postDetails.trim().isNotEmpty) ...[
-                                          const SizedBox(height: 16),
-                                          Text(post.postDetails, style: _PD.body),
-                                        ],
-                                        if (post.imageUrl != null && post.imageUrl!.trim().isNotEmpty) ...[
-                                          const SizedBox(height: 16),
-                                          ClipRRect(
-                                            borderRadius: Ex.cardRadius,
-                                            child: AspectRatio(
-                                              aspectRatio: 4 / 3,
-                                              child: Image.network(
-                                                post.imageUrl!.trim(),
-                                                fit: BoxFit.cover,
-                                                loadingBuilder: (context, child, progress) {
-                                                  if (progress == null) return child;
-                                                  return Container(
-                                                    color: Ex.slot,
-                                                    child: const Center(
-                                                      child: SizedBox(
-                                                        width: 28,
-                                                        height: 28,
-                                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                                      ),
-                                                    ),
-                                                  );
-                                                },
-                                                errorBuilder: (_, __, ___) => Container(
-                                                  color: Ex.slot,
-                                                  padding: const EdgeInsets.all(16),
-                                                  child: const Center(
-                                                    child: Text('Could not load image', style: Ex.meta),
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                        const SizedBox(height: 18),
-                                        _PostLikeRow(postId: widget.postId),
-                                        const SizedBox(height: 20),
-                                        Text('Replies'.toUpperCase(), style: _PD.sectionLabel),
-                                        const SizedBox(height: 12),
-                                        StreamBuilder<List<FeedPostReply>>(
-                                          stream: _posts.watchReplies(widget.postId),
-                                          builder: (context, snap) {
-                                            if (!snap.hasData) {
-                                              return const Padding(
-                                                padding: EdgeInsets.all(24),
-                                                child: Center(child: CircularProgressIndicator(color: Colors.white)),
-                                              );
-                                            }
-                                            final flat = snap.data!;
-                                            // Resolve reply authors if stored `author_name` looks like an email.
-                                            _maybeResolveReplyAuthors(flat);
-                                            if (flat.isEmpty) {
-                                              return const Padding(
-                                                padding: EdgeInsets.only(bottom: 16),
-                                                child: Text('No replies yet. Be the first.', style: _PD.replyBody),
-                                              );
-                                            }
-                                            final grouped = _groupReplies(flat);
-                                            final roots = grouped['__root__'] ?? [];
-                                            return Column(
-                                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                                              children: [
-                                                for (final r in roots)
-                                                  _ReplyBranch(
-                                                    reply: r,
-                                                    grouped: grouped,
-                                                    postId: widget.postId,
-                                                    depth: 0,
-                                                    onOpenProfile: (uid) => showUserProfileModal(context, userId: uid),
-                                                    onReply: (id) => _setReplyTarget(id),
-                                                    resolveAuthorName: (reply) => _displayAuthorNameForId(reply.authorId, reply.authorName),
-                                                  ),
-                                              ],
-                                            );
-                                          },
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Container(
-                                    decoration: const BoxDecoration(
-                                      color: Color(0xEB000000),
-                                      border: Border(top: BorderSide(color: Ex.rule)),
-                                    ),
-                                    child: SafeArea(
-                                      top: false,
-                                      minimum: const EdgeInsets.only(bottom: 16),
-                                      child: Padding(
-                                        padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                                          children: [
-                                            if (_replyParentId != null)
-                                              Padding(
-                                                padding: const EdgeInsets.only(bottom: 8),
-                                                child: Row(
-                                                  children: [
-                                                    const Expanded(
-                                                      child: Text('Replying to a comment', style: Ex.meta),
-                                                    ),
-                                                    TextButton(
-                                                      onPressed: () => setState(() => _replyParentId = null),
-                                                      style: TextButton.styleFrom(
-                                                        foregroundColor: Colors.white,
-                                                        textStyle: _PD.action,
-                                                      ),
-                                                      child: const Text('Cancel'),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                            Row(
-                                              crossAxisAlignment: CrossAxisAlignment.end,
-                                              children: [
-                                                Expanded(
-                                                  child: TextField(
-                                                    controller: _replyBody,
-                                                    minLines: 1,
-                                                    maxLines: 4,
-                                                    cursorColor: Ex.gold,
-                                                    style: _PD.input,
-                                                    decoration: InputDecoration(
-                                                      hintText: replyHint,
-                                                      hintStyle: _PD.input.copyWith(color: const Color(0x59FFFFFF)),
-                                                      filled: false,
-                                                      isDense: true,
-                                                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                                                      border: _PD.line,
-                                                      enabledBorder: _PD.line,
-                                                      focusedBorder: const UnderlineInputBorder(
-                                                        borderSide: BorderSide(color: Colors.white, width: 1.5),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 10),
-                                                ExPill(
-                                                  label: 'Reply',
-                                                  height: 40,
-                                                  expand: false,
-                                                  busy: _replying,
-                                                  onPressed: _replying ? null : _sendReply,
-                                                ),
-                                              ],
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-              ),
-            ],
+                content,
+              ],
+            ),
           ),
+          if (post != null && !_loading && _error == null)
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_replyParentId != null)
+                  Container(
+                    color: const Color(0xE6000000),
+                    padding: const EdgeInsets.fromLTRB(20, 8, 12, 0),
+                    child: Row(
+                      children: [
+                        const Expanded(child: Text('Replying to a comment', style: Xr.captionPlain)),
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => setState(() => _replyParentId = null),
+                          child: const Padding(
+                            padding: EdgeInsets.all(6),
+                            child: Text('Cancel', style: TextStyle(fontFamily: Xr.font, fontSize: 11, fontWeight: FontWeight.w600, color: Xr.accentText)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                XrComposer(
+                  children: [
+                    Expanded(child: XrComposerField(controller: _replyBody, hint: replyHint, enabled: !_replying)),
+                    if (_replying)
+                      const SizedBox(
+                        width: 42,
+                        height: 42,
+                        child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Xr.accent))),
+                      )
+                    else
+                      XrIconButton(icon: 'send', tooltip: 'Reply', size: 42, round: true, filled: Xr.accent, onTap: _sendReply),
+                  ],
+                ),
+              ],
+            ),
         ],
       ),
     );
   }
-}
 
-/// Text styles from AppPostDetail.dc.html.
-abstract final class _PD {
-  static const String _f = Cosmic.fontFamily;
-  static const Color _body = Color(0xCCFFFFFF); // rgba(255,255,255,.8)
+  Widget _buildPost(FeedPost post) {
+    final img = post.imageUrl?.trim() ?? '';
+    final category = post.postCategory.trim();
+    final title = post.postTitle.trim();
+    final authorName = _displayAuthorNameForId(post.authorId, post.authorName);
+    final openProfile = post.authorId.isEmpty ? null : () => showUserProfileModal(context, userId: post.authorId);
 
-  /// h1 — 23/600, 1.15, .01em.
-  static const TextStyle title = TextStyle(
-    fontFamily: _f,
-    fontSize: 23,
-    height: 1.15,
-    fontWeight: FontWeight.w600,
-    letterSpacing: 0.23,
-    color: Colors.white,
-  );
+    Widget avatar(String? photo) => XrAvatar(
+          photoUrl: photo,
+          name: authorName,
+          seed: post.authorId.isEmpty ? post.id : post.authorId,
+          size: XrAvatarSize.md,
+        );
 
-  static const TextStyle authorName = TextStyle(
-    fontFamily: _f,
-    fontSize: 14,
-    fontWeight: FontWeight.w700,
-    color: Colors.white,
-  );
-
-  static const TextStyle authorMeta = TextStyle(
-    fontFamily: _f,
-    fontSize: 11,
-    color: Ex.muted,
-  );
-
-  /// Post body — 14/1.55, .8 white.
-  static const TextStyle body = TextStyle(
-    fontFamily: _f,
-    fontSize: 14,
-    height: 1.55,
-    color: _body,
-  );
-
-  /// Stats row — 12/600 muted, counts in white.
-  static const TextStyle stat = TextStyle(
-    fontFamily: _f,
-    fontSize: 12,
-    fontWeight: FontWeight.w600,
-    color: Ex.muted,
-  );
-
-  /// "REPLIES" — 11/600, .24em, .85 white.
-  static const TextStyle sectionLabel = TextStyle(
-    fontFamily: _f,
-    fontSize: 11,
-    fontWeight: FontWeight.w600,
-    letterSpacing: 2.64,
-    color: Color(0xD9FFFFFF),
-  );
-
-  static const TextStyle replyName = TextStyle(
-    fontFamily: _f,
-    fontSize: 12,
-    fontWeight: FontWeight.w700,
-    color: Colors.white,
-  );
-
-  static const TextStyle replyBody = TextStyle(
-    fontFamily: _f,
-    fontSize: 13,
-    height: 1.5,
-    color: _body,
-  );
-
-  /// Small reply actions (Reply / like count / Cancel).
-  static const TextStyle action = TextStyle(
-    fontFamily: _f,
-    fontSize: 11,
-    fontWeight: FontWeight.w600,
-    color: Ex.muted,
-  );
-
-  static const TextStyle input = TextStyle(
-    fontFamily: _f,
-    fontSize: 14,
-    fontWeight: FontWeight.w500,
-    color: Colors.white,
-  );
-
-  static const UnderlineInputBorder line = UnderlineInputBorder(
-    borderSide: BorderSide(color: Ex.hairline, width: 1.5),
-  );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (category.isNotEmpty) ...[
+          XrEyebrow(category),
+          const SizedBox(height: 10),
+        ],
+        if (title.isNotEmpty) ...[
+          Text(title, style: Xr.h2),
+          const SizedBox(height: 16),
+        ],
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: openProfile,
+          child: Row(
+            children: [
+              if (post.authorId.isEmpty)
+                avatar(null)
+              else
+                StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                  stream: _users.watchUserDoc(post.authorId),
+                  builder: (context, snap) {
+                    final data = snap.data?.data();
+                    return avatar(data != null ? profileString(data['photo_url']) : null);
+                  },
+                ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(authorName, style: Xr.listTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    const SizedBox(height: 2),
+                    Text(formatRelativeTime(post.createdAt), style: Xr.listSub),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (post.postDetails.trim().isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Text(post.postDetails, style: Xr.bodyText.copyWith(fontSize: 14, height: 1.55, color: Xr.strong)),
+        ],
+        if (img.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(Xr.rChip),
+              border: Border.all(color: Xr.chipBorder),
+            ),
+            child: AspectRatio(
+              aspectRatio: 4 / 3,
+              child: CachedNetworkImage(
+                imageUrl: img,
+                fit: BoxFit.cover,
+                placeholder: (_, _) => const ColoredBox(color: Color(0x0DFFFFFF), child: XrLoading(padding: EdgeInsets.zero)),
+                errorWidget: (_, _, _) => const ColoredBox(
+                  color: Color(0x0DFFFFFF),
+                  child: Center(child: Text('Could not load image', style: Xr.captionPlain)),
+                ),
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 16),
+        _PostStatsRow(postId: widget.postId),
+        const XrSection('Replies'),
+        StreamBuilder<List<FeedPostReply>>(
+          stream: _posts.watchReplies(widget.postId),
+          builder: (context, snap) {
+            if (!snap.hasData) return const XrLoading(padding: EdgeInsets.all(24));
+            final flat = snap.data!;
+            // Resolve reply authors if stored `author_name` looks like an email.
+            _maybeResolveReplyAuthors(flat);
+            if (flat.isEmpty) {
+              return const Padding(
+                padding: EdgeInsets.only(bottom: 16),
+                child: Text('No replies yet. Be the first.', style: Xr.bodyText),
+              );
+            }
+            final grouped = _groupReplies(flat);
+            final roots = grouped['__root__'] ?? [];
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final r in roots)
+                  _ReplyBranch(
+                    reply: r,
+                    grouped: grouped,
+                    postId: widget.postId,
+                    depth: 0,
+                    replyTargetId: _replyParentId,
+                    onOpenProfile: (uid) => showUserProfileModal(context, userId: uid),
+                    onReply: (id) => _setReplyTarget(id),
+                    resolveAuthorName: (reply) => _displayAuthorNameForId(reply.authorId, reply.authorName),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
 }
 
 /// parent key `__root__` for top-level replies; other keys are parent reply ids.
@@ -554,6 +456,7 @@ class _ReplyBranch extends StatelessWidget {
     required this.grouped,
     required this.postId,
     required this.depth,
+    required this.replyTargetId,
     required this.onOpenProfile,
     required this.onReply,
     required this.resolveAuthorName,
@@ -563,6 +466,7 @@ class _ReplyBranch extends StatelessWidget {
   final Map<String, List<FeedPostReply>> grouped;
   final String postId;
   final int depth;
+  final String? replyTargetId;
   final void Function(String uid) onOpenProfile;
   final void Function(String replyId) onReply;
   final String Function(FeedPostReply reply) resolveAuthorName;
@@ -571,24 +475,28 @@ class _ReplyBranch extends StatelessWidget {
   Widget build(BuildContext context) {
     final children = grouped[reply.id] ?? [];
     return Padding(
-      padding: EdgeInsets.only(left: depth * 14.0, bottom: 14),
+      padding: EdgeInsets.only(left: depth == 0 ? 0 : 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _ReplyTile(
-            postId: postId,
-            reply: reply,
-            authorDisplayName: resolveAuthorName(reply),
-            onOpenProfile: onOpenProfile,
-            onReplyToThis: () => onReply(reply.id),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _ReplyTile(
+              postId: postId,
+              reply: reply,
+              targeted: replyTargetId == reply.id,
+              authorDisplayName: resolveAuthorName(reply),
+              onOpenProfile: onOpenProfile,
+              onReplyToThis: () => onReply(reply.id),
+            ),
           ),
-          if (children.isNotEmpty) const SizedBox(height: 14),
           for (final c in children)
             _ReplyBranch(
               reply: c,
               grouped: grouped,
               postId: postId,
               depth: depth + 1,
+              replyTargetId: replyTargetId,
               onOpenProfile: onOpenProfile,
               onReply: onReply,
               resolveAuthorName: resolveAuthorName,
@@ -599,10 +507,10 @@ class _ReplyBranch extends StatelessWidget {
   }
 }
 
-/// The ruled stats row under the post body (AppPostDetail "3 offers · 14
-/// props · 2 replies"); here it carries the post's like toggle and count.
-class _PostLikeRow extends StatelessWidget {
-  const _PostLikeRow({required this.postId});
+/// Ruled stats row under the post: the like toggle with its count, then the
+/// reply count.
+class _PostStatsRow extends StatelessWidget {
+  const _PostStatsRow({required this.postId});
 
   final String postId;
 
@@ -610,14 +518,11 @@ class _PostLikeRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final repo = FeedPostsRepository();
     final uid = FirebaseAuth.instance.currentUser?.uid;
+    const stat = TextStyle(fontFamily: Xr.font, fontSize: 12, fontWeight: FontWeight.w500, color: Xr.muted);
     return Container(
       decoration: const BoxDecoration(
-        border: Border(
-          top: BorderSide(color: Ex.rule),
-          bottom: BorderSide(color: Ex.rule),
-        ),
+        border: Border(top: BorderSide(color: Xr.rowRule), bottom: BorderSide(color: Xr.rowRule)),
       ),
-      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         children: [
           StreamBuilder<bool>(
@@ -628,48 +533,53 @@ class _PostLikeRow extends StatelessWidget {
                 stream: repo.watchPostLikeCount(postId),
                 builder: (context, countSnap) {
                   final n = countSnap.data ?? 0;
-                  return InkWell(
-                    onTap: uid == null
-                        ? null
-                        : () async {
-                            try {
-                              await repo.togglePostLike(postId);
-                              unawaited(
-                                ExpansionAnalytics.log(
-                                  'feed_post_like_toggled',
-                                  entityId: postId,
-                                  sourceScreen: 'post_detail',
-                                  extra: const <String, Object?>{'target': 'post'},
-                                ),
-                              );
-                            } catch (e) {
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                  return Semantics(
+                    button: true,
+                    label: liked ? 'Unlike post' : 'Like post',
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: uid == null
+                          ? null
+                          : () async {
+                              try {
+                                await repo.togglePostLike(postId);
+                                unawaited(
+                                  ExpansionAnalytics.log(
+                                    'feed_post_like_toggled',
+                                    entityId: postId,
+                                    sourceScreen: 'post_detail',
+                                    extra: const <String, Object?>{'target': 'post'},
+                                  ),
+                                );
+                              } catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                                }
                               }
-                            }
-                          },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            liked ? Icons.favorite : Icons.favorite_border,
-                            size: 16,
-                            color: liked ? Ex.red : Ex.muted,
-                            fill: liked ? 1.0 : 0.0,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            '$n',
-                            style: _PD.stat.copyWith(color: Colors.white),
-                          ),
-                        ],
+                            },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            XrIcon('heart', size: 16, stroke: liked ? 2.4 : 1.7, color: liked ? Xr.accentText : Xr.muted),
+                            const SizedBox(width: 6),
+                            Text('$n', style: stat.copyWith(color: liked ? Xr.accentText : Colors.white)),
+                          ],
+                        ),
                       ),
                     ),
                   );
                 },
               );
+            },
+          ),
+          StreamBuilder<int>(
+            stream: repo.watchReplyCount(postId),
+            builder: (context, snap) {
+              final r = snap.data;
+              if (r == null) return const SizedBox.shrink();
+              return Text('  ·  $r ${r == 1 ? 'reply' : 'replies'}', style: stat);
             },
           ),
         ],
@@ -678,49 +588,12 @@ class _PostLikeRow extends StatelessWidget {
   }
 }
 
-/// Initials disc for a reply author (AppPostDetail: 32px, pink / gold / teal
-/// fill, black 13/600 initials).
-class _ReplyInitials extends StatelessWidget {
-  const _ReplyInitials({required this.name, required this.seed});
-
-  final String name;
-  final String seed;
-
-  static const _fills = [Ex.pink, Ex.gold, Ex.teal];
-
-  static String _initials(String name) {
-    final parts = name.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
-    if (parts.isEmpty) return '?';
-    if (parts.length >= 2) return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
-    final p = parts.first;
-    return (p.length >= 2 ? p.substring(0, 2) : p).toUpperCase();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final fill = _fills[seed.codeUnits.fold<int>(0, (a, b) => a + b) % _fills.length];
-    return Container(
-      width: 32,
-      height: 32,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(color: fill, shape: BoxShape.circle),
-      child: Text(
-        _initials(name),
-        style: const TextStyle(
-          fontFamily: Cosmic.fontFamily,
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          color: Colors.black,
-        ),
-      ),
-    );
-  }
-}
-
+/// One reply as a `.chip`: xs avatar + name · time, body, Reply / heart.
 class _ReplyTile extends StatelessWidget {
   const _ReplyTile({
     required this.postId,
     required this.reply,
+    required this.targeted,
     required this.authorDisplayName,
     required this.onOpenProfile,
     required this.onReplyToThis,
@@ -728,6 +601,7 @@ class _ReplyTile extends StatelessWidget {
 
   final String postId;
   final FeedPostReply reply;
+  final bool targeted;
   final String authorDisplayName;
   final void Function(String uid) onOpenProfile;
   final VoidCallback onReplyToThis;
@@ -737,108 +611,108 @@ class _ReplyTile extends StatelessWidget {
     final repo = FeedPostsRepository();
     final uid = FirebaseAuth.instance.currentUser?.uid;
     final openProfile = reply.authorId.isEmpty ? null : () => onOpenProfile(reply.authorId);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        GestureDetector(
-          onTap: openProfile,
-          child: _ReplyInitials(
-            name: authorDisplayName,
-            seed: reply.authorId.isEmpty ? reply.id : reply.authorId,
+    const action = TextStyle(fontFamily: Xr.font, fontSize: 11, fontWeight: FontWeight.w600, color: Xr.muted);
+    return XrChip(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: openProfile,
+            child: Row(
+              children: [
+                XrAvatar(
+                  name: authorDisplayName,
+                  seed: reply.authorId.isEmpty ? reply.id : reply.authorId,
+                  size: XrAvatarSize.xs,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(
+                      text: authorDisplayName,
+                      style: const TextStyle(fontFamily: Xr.font, fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white),
+                      children: [
+                        TextSpan(text: ' · ${formatRelativeTime(reply.createdAt)}', style: Xr.captionPlain),
+                      ],
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          const SizedBox(height: 6),
+          Text(reply.body, style: Xr.bodyText.copyWith(fontSize: 13, color: Xr.strong)),
+          const SizedBox(height: 4),
+          Row(
             children: [
-              InkWell(
-                onTap: openProfile,
-                child: Text.rich(
-                  TextSpan(
-                    text: authorDisplayName,
-                    style: _PD.replyName,
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onReplyToThis,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      TextSpan(
-                        text: ' · ${formatRelativeTime(reply.createdAt)}',
-                        style: const TextStyle(fontWeight: FontWeight.w500, color: Ex.muted),
-                      ),
+                      XrIcon('reply', size: 13, color: targeted ? Xr.accentText : Xr.muted),
+                      const SizedBox(width: 4),
+                      Text('Reply', style: action.copyWith(color: targeted ? Xr.accentText : Xr.muted)),
                     ],
                   ),
                 ),
               ),
-              const SizedBox(height: 2),
-              Text(reply.body, style: _PD.replyBody),
-              const SizedBox(height: 2),
-              Row(
-                children: [
-                  TextButton(
-                    onPressed: onReplyToThis,
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      foregroundColor: Ex.muted,
-                      textStyle: _PD.action,
-                    ),
-                    child: const Text('Reply'),
-                  ),
-                  const SizedBox(width: 14),
-                  StreamBuilder<bool>(
-                    stream: repo.watchReplyLikedByMe(postId, reply.id),
-                    builder: (context, likedSnap) {
-                      final liked = likedSnap.data ?? false;
-                      return StreamBuilder<int>(
-                        stream: repo.watchReplyLikeCount(postId, reply.id),
-                        builder: (context, countSnap) {
-                          final n = countSnap.data ?? 0;
-                          return InkWell(
-                            onTap: uid == null
-                                ? null
-                                : () async {
-                                    try {
-                                      await repo.toggleReplyLike(postId, reply.id);
-                                      unawaited(
-                                        ExpansionAnalytics.log(
-                                          'feed_post_like_toggled',
-                                          entityId: postId,
-                                          sourceScreen: 'post_detail',
-                                          extra: <String, Object?>{'target': 'reply', 'reply_id': reply.id},
-                                        ),
-                                      );
-                                    } catch (e) {
-                                      if (context.mounted) {
-                                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
-                                      }
-                                    }
-                                  },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    liked ? Icons.favorite : Icons.favorite_border,
-                                    size: 14,
-                                    color: liked ? Ex.red : Ex.muted,
-                                    fill: liked ? 1.0 : 0.0,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text('$n', style: _PD.action),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
+              const SizedBox(width: 16),
+              StreamBuilder<bool>(
+                stream: repo.watchReplyLikedByMe(postId, reply.id),
+                builder: (context, likedSnap) {
+                  final liked = likedSnap.data ?? false;
+                  return StreamBuilder<int>(
+                    stream: repo.watchReplyLikeCount(postId, reply.id),
+                    builder: (context, countSnap) {
+                      final n = countSnap.data ?? 0;
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: uid == null
+                            ? null
+                            : () async {
+                                try {
+                                  await repo.toggleReplyLike(postId, reply.id);
+                                  unawaited(
+                                    ExpansionAnalytics.log(
+                                      'feed_post_like_toggled',
+                                      entityId: postId,
+                                      sourceScreen: 'post_detail',
+                                      extra: <String, Object?>{'target': 'reply', 'reply_id': reply.id},
+                                    ),
+                                  );
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                                  }
+                                }
+                              },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              XrIcon('heart', size: 13, stroke: liked ? 2.4 : 1.7, color: liked ? Xr.accentText : Xr.muted),
+                              const SizedBox(width: 4),
+                              Text('$n', style: action.copyWith(color: liked ? Xr.accentText : Xr.muted)),
+                            ],
+                          ),
+                        ),
                       );
                     },
-                  ),
-                ],
+                  );
+                },
               ),
             ],
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

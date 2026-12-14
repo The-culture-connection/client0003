@@ -1,21 +1,24 @@
 import 'dart:async';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:go_router/go_router.dart';
 
 import '../analytics/expansion_analytics.dart';
+import '../data/group_categories.dart';
 import '../models/group_thread_firestore.dart';
 import '../services/group_thread_repository.dart';
-import '../theme/cosmic.dart';
-import '../theme/expansion_board.dart';
+import '../theme/expansion_redesign.dart';
 import '../utils/content_action_guard.dart';
 
-/// Groups discovery: subreddit-style communities in `groups_mobile`, then threads inside each group.
-/// Layout: **Your groups** → **Featured communities** → **Explore** (everyone else).
+/// Groups tab (`groups_mobile`): headline + Create, the "Explore groups"
+/// panel (opens the search / category browser in place), then the groups
+/// you belong to as a two-column grid.
 ///
-/// Styled after Claude Design "Current app style" › AppGroups.dc.html.
+/// Ported from the Expansion redesign mockup (`VIEWS.groups`,
+/// `VIEWS.exploreGroups`).
 class GroupsScreen extends StatefulWidget {
   const GroupsScreen({super.key});
 
@@ -26,7 +29,14 @@ class GroupsScreen extends StatefulWidget {
 class _GroupsScreenState extends State<GroupsScreen> {
   final _repo = GroupThreadRepository();
   final _search = TextEditingController();
+  late final Stream<List<FsGroup>> _groups = _repo.watchGroups();
   bool _groupsStreamErrorLogged = false;
+
+  /// Category chip; null = All.
+  String? _category;
+
+  /// Groups with a join request in flight from the Explore list.
+  final Set<String> _joining = {};
 
   @override
   void initState() {
@@ -52,9 +62,8 @@ class _GroupsScreenState extends State<GroupsScreen> {
     }).toList();
   }
 
-  /// Featured strip = top two communities by recent activity (not `isFeatured` flags).
-  List<FsGroup> _topTwoByActivity(List<FsGroup> source) {
-    if (source.isEmpty) return [];
+  /// Most recently active first, then by thread count, then members.
+  List<FsGroup> _byActivity(List<FsGroup> source) {
     final copy = List<FsGroup>.from(source);
     copy.sort((a, b) {
       final ta = a.lastActivityAt;
@@ -71,7 +80,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
       if (tr != 0) return tr;
       return b.memberCount.compareTo(a.memberCount);
     });
-    return copy.take(2).toList();
+    return copy;
   }
 
   Future<void> _onCreateCommunity() async {
@@ -84,490 +93,335 @@ class _GroupsScreenState extends State<GroupsScreen> {
     if (mounted) context.push('/groups/create');
   }
 
+  void _openGroup(FsGroup g) => context.push('/groups/${g.id}');
+
+  /// Same `joinGroup` callable + analytics as the group page. Closed groups
+  /// come back `pending` (admin review).
+  Future<void> _join(FsGroup g) async {
+    if (_joining.contains(g.id)) return;
+    await ExpansionAnalytics.log('group_join_clicked', entityId: g.id, sourceScreen: 'groups_directory');
+    setState(() => _joining.add(g.id));
+    try {
+      final r = await _repo.joinGroup(g.id);
+      if (!r.success) {
+        unawaited(
+          ExpansionAnalytics.log(
+            'group_join_failed',
+            entityId: g.id,
+            sourceScreen: 'groups_directory',
+            extra: const <String, Object?>{'error_code': 'join_callable_not_success'},
+          ),
+        );
+      } else {
+        await ExpansionAnalytics.log(
+          r.pending ? 'group_join_pending_review' : 'group_join_succeeded_instant',
+          entityId: g.id,
+          sourceScreen: 'groups_directory',
+        );
+        if (mounted) {
+          showXrToast(context, r.pending ? 'Request sent — an admin will review.' : 'You joined ${g.name}.');
+        }
+      }
+    } catch (e) {
+      unawaited(
+        ExpansionAnalytics.log(
+          'group_join_failed',
+          entityId: g.id,
+          sourceScreen: 'groups_directory',
+          extra: ExpansionAnalytics.errorExtras(e, code: 'join_group'),
+        ),
+      );
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) setState(() => _joining.remove(g.id));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final uid = FirebaseAuth.instance.currentUser?.uid;
 
     return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: Stack(
-        children: [
-          const ExRedPlanet(),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Title row — `padding:62px 20px 0` in the 390×844 artboard; the
-              // shell's SafeArea already clears the status bar, so 18 here.
-              Padding(
-                padding: const EdgeInsets.fromLTRB(Ex.gutter, 18, Ex.gutter, 0),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    const Expanded(child: Text('Groups', style: Ex.screenTitle)),
-                    _OutlineChipButton(
-                      label: 'Start a group',
-                      tooltip: 'Create community',
-                      onTap: _onCreateCommunity,
+        backgroundColor: Colors.transparent,
+        body: StreamBuilder<List<FsGroup>>(
+          stream: _groups,
+          builder: (context, snap) {
+            Widget? state;
+            if (snap.hasError) {
+              if (!_groupsStreamErrorLogged) {
+                _groupsStreamErrorLogged = true;
+                final err = snap.error!;
+                SchedulerBinding.instance.addPostFrameCallback((_) {
+                  unawaited(
+                    ExpansionAnalytics.log(
+                      'groups_stream_error',
+                      sourceScreen: 'groups_directory',
+                      extra: ExpansionAnalytics.errorExtras(err, code: 'watch_groups'),
                     ),
-                  ],
+                  );
+                });
+              }
+              state = XrEmpty('Could not load groups.\n${snap.error}');
+            }
+            final all = snap.data ?? const <FsGroup>[];
+            if (state == null && snap.connectionState == ConnectionState.waiting && all.isEmpty) {
+              state = const XrLoading();
+            }
+            return _groupsView(all, uid, state);
+          },
+        ),
+    );
+  }
+
+  // ---- VIEWS.groups + VIEWS.exploreGroups --------------------------------
+  //
+  // One tab: your groups up top, then the whole directory (search, category
+  // chips, Join / Request) inline — every group is visible here, not only
+  // the ones you belong to.
+
+  Widget _groupsView(List<FsGroup> all, String? uid, Widget? state) {
+    final filtering = _search.text.trim().isNotEmpty || _category != null;
+    final yours = _byActivity(all.where((g) => g.isMember(uid)).toList());
+    var list = _filter(all, _search.text);
+    if (_category != null) list = list.where((g) => (g.category ?? '').trim() == _category).toList();
+    list = _byActivity(list);
+
+    Widget pad(Widget w) => Padding(padding: const EdgeInsets.symmetric(horizontal: Xr.gutter), child: w);
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(0, Xr.viewTop, 0, Xr.tabClearance),
+      children: [
+        pad(
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 16),
+            child: Row(
+              children: [
+                const Expanded(child: Text('Groups', style: Xr.headline)),
+                Tooltip(
+                  message: 'Create community',
+                  child: XrPill(
+                    label: 'Create',
+                    icon: 'plus',
+                    kind: XrPillKind.ghost,
+                    small: true,
+                    onPressed: _onCreateCommunity,
+                  ),
                 ),
-              ),
-              Expanded(
-                child: StreamBuilder<List<FsGroup>>(
-                  stream: _repo.watchGroups(),
-                  builder: (context, snap) {
-                    if (snap.hasError) {
-                      if (!_groupsStreamErrorLogged) {
-                        _groupsStreamErrorLogged = true;
-                        final err = snap.error!;
-                        SchedulerBinding.instance.addPostFrameCallback((_) {
-                          unawaited(
-                            ExpansionAnalytics.log(
-                              'groups_stream_error',
-                              sourceScreen: 'groups_directory',
-                              extra: ExpansionAnalytics.errorExtras(err, code: 'watch_groups'),
-                            ),
-                          );
-                        });
-                      }
-                      return Center(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: Ex.gutter),
-                          child: Text(
-                            'Could not load groups.\n${snap.error}',
-                            textAlign: TextAlign.center,
-                            style: Ex.meta,
-                          ),
-                        ),
-                      );
-                    }
-                    final all = snap.data ?? [];
-                    final filtered = _filter(all, _search.text);
-                    final yours = filtered.where((g) => g.isMember(uid)).toList();
-                    final featured = _topTwoByActivity(filtered);
-                    // Explore: groups you have not joined (all other discoverable communities).
-                    final explore = filtered.where((g) => !g.isMember(uid)).toList();
-
-                    return CustomScrollView(
-                      slivers: [
-                        SliverPadding(
-                          padding: const EdgeInsets.fromLTRB(Ex.gutter, 22, Ex.gutter, 0),
-                          sliver: SliverToBoxAdapter(
-                            child: _SearchField(
-                              controller: _search,
-                              onChanged: (_) => setState(() {}),
-                            ),
-                          ),
-                        ),
-                        if (snap.connectionState == ConnectionState.waiting && all.isEmpty)
-                          const SliverFillRemaining(
-                            child: Center(child: CircularProgressIndicator(color: Ex.red)),
-                          )
-                        else ...[
-                          // --- Your groups ---
-                          const SliverToBoxAdapter(
-                            child: _SectionLabel('Your groups', top: 26),
-                          ),
-                          if (yours.isEmpty)
-                            SliverToBoxAdapter(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(Ex.gutter, 12, Ex.gutter, 0),
-                                child: Text(
-                                  uid == null
-                                      ? 'Sign in to join communities.'
-                                      : 'You have not joined any yet. Explore below or start one.',
-                                  style: Ex.meta,
-                                ),
-                              ),
-                            )
-                          else
-                            SliverToBoxAdapter(
-                              child: _TileCarousel(groups: yours, uid: uid),
-                            ),
-
-                          // --- Featured communities ---
-                          if (featured.isNotEmpty) ...[
-                            const SliverToBoxAdapter(
-                              child: _SectionLabel('Featured communities', top: 30),
-                            ),
-                            SliverToBoxAdapter(
-                              child: _TileCarousel(groups: featured, uid: uid),
-                            ),
-                          ],
-
-                          // --- Explore ---
-                          const SliverToBoxAdapter(
-                            child: _SectionLabel('Explore', top: 30),
-                          ),
-                          if (explore.isEmpty)
-                            SliverToBoxAdapter(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(Ex.gutter, 12, Ex.gutter, 0),
-                                child: Text(
-                                  filtered.isEmpty
-                                      ? 'No communities match your search.'
-                                      : 'You’re in every community here.',
-                                  style: Ex.meta,
-                                ),
-                              ),
-                            )
-                          else
-                            SliverPadding(
-                              padding: const EdgeInsets.fromLTRB(Ex.gutter, 4, Ex.gutter, 0),
-                              sliver: SliverList(
-                                delegate: SliverChildBuilderDelegate(
-                                  (context, i) => _ExploreRow(group: explore[i], index: i),
-                                  childCount: explore.length,
-                                ),
-                              ),
-                            ),
-                        ],
-                        const SliverToBoxAdapter(child: SizedBox(height: 30)),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
+        ),
+        pad(
+          XrSearchField(
+            controller: _search,
+            hint: 'Search for a group',
+            onChanged: (_) => setState(() {}),
+          ),
+        ),
+        const SizedBox(height: 12),
+        XrHScroll(
+          children: [
+            XrTag('All', on: _category == null, onTap: () => setState(() => _category = null)),
+            for (final c in kGroupCategories)
+              XrTag(c, on: _category == c, onTap: () => setState(() => _category = c)),
+          ],
+        ),
+        if (state != null)
+          pad(state)
+        else ...[
+          if (!filtering && yours.isNotEmpty) ...[
+            pad(XrSection('Your groups', hint: '${yours.length}')),
+            pad(_Grid2(children: [for (final g in yours) _YourGroupTile(group: g, onTap: () => _openGroup(g))])),
+          ],
+          pad(XrSection(filtering ? 'Results' : 'All groups', hint: list.isEmpty ? null : '${list.length}')),
+          if (list.isEmpty)
+            pad(XrEmpty(all.isEmpty ? 'No communities yet. Start one.' : 'No communities match your search.'))
+          else
+            for (var i = 0; i < list.length; i++)
+              pad(
+                XrListRow(
+                  last: i == list.length - 1,
+                  onTap: () => _openGroup(list[i]),
+                  leading: GroupArtTile(group: list[i], size: 64, radius: 18, iconSize: 26),
+                  title: list[i].name,
+                  subtitle: [
+                    '${list[i].memberCount} ${list[i].memberCount == 1 ? 'member' : 'members'}',
+                    if ((list[i].category ?? '').trim().isNotEmpty) list[i].category!.trim(),
+                  ].join(' · '),
+                  trailing: _joinPill(list[i], uid),
+                ),
+              ),
+        ],
+      ],
+    );
+  }
+
+  /// Join / Joined / Requested — only states the `joinGroup` callable
+  /// really produces. Private communities can't be self-joined, so they get
+  /// no button (the group page explains it).
+  Widget? _joinPill(FsGroup g, String? uid) {
+    if (g.isMember(uid)) {
+      return XrPill(label: 'Joined', kind: XrPillKind.ghost, small: true, onPressed: () => _openGroup(g));
+    }
+    if (g.isPending(uid)) {
+      return const XrPill(label: 'Requested', kind: XrPillKind.ghost, small: true);
+    }
+    if (uid == null || g.isPrivateCommunity) return null;
+    final busy = _joining.contains(g.id);
+    return XrPill(
+      label: g.status == 'Open' ? 'Join' : 'Request',
+      small: true,
+      busy: busy,
+      onPressed: busy ? null : () => _join(g),
+    );
+  }
+}
+
+/// `.grid2` — two columns, 10px gaps, rows as tall as their tallest tile.
+class _Grid2 extends StatelessWidget {
+  const _Grid2({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = <Widget>[];
+    for (var i = 0; i < children.length; i += 2) {
+      rows.add(
+        Padding(
+          padding: EdgeInsets.only(bottom: i + 2 < children.length ? 10 : 0),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: children[i]),
+                const SizedBox(width: 10),
+                Expanded(child: i + 1 < children.length ? children[i + 1] : const SizedBox.shrink()),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return Column(children: rows);
+  }
+}
+
+/// `.chip.center` tile in "Your groups": 74px round art with a red glow,
+/// name, member count.
+class _YourGroupTile extends StatelessWidget {
+  const _YourGroupTile({required this.group, required this.onTap});
+  final FsGroup group;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final n = group.memberCount;
+    return XrChip(
+      padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              boxShadow: [BoxShadow(color: Color(0x99E41A28), blurRadius: 30, spreadRadius: -6)],
+            ),
+            child: GroupArtTile(group: group, size: 74, radius: 37, iconSize: 30),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            group.name,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontFamily: Xr.font, fontSize: 13, height: 1.3, fontWeight: FontWeight.w600, color: Colors.white),
+          ),
+          const SizedBox(height: 4),
+          Text('$n ${n == 1 ? 'member' : 'members'}', textAlign: TextAlign.center, style: Xr.captionPlain),
         ],
       ),
     );
   }
 }
 
-/// `rgba(255,255,255,.85)` — section labels.
-const Color _labelColor = Color(0xD9FFFFFF);
+// =========================================================================
+// Group art — shared with the group page.
+// =========================================================================
 
-/// `rgba(255,255,255,.12)` — list-row divider.
-const Color _rowRule = Color(0x1FFFFFFF);
+/// The mockup's per-group gradients + icons, keyed off the group's real
+/// category (falls back to a stable pick from the id).
+abstract final class GroupArt {
+  // GROUPS[*].g in the mockup: linear-gradient(140deg, a, b).
+  static const _red = [Color(0xFFE41A28), Color(0xFF3A070B)];
+  static const _amber = [Color(0xFFC98A2C), Color(0xFF5A1A06)];
+  static const _plum = [Color(0xFFA8327E), Color(0xFF2A0A22)];
+  static const _copper = [Color(0xFFB4532A), Color(0xFF2E0C05)];
+  static const _gold = [Color(0xFFE6DBB4), Color(0xFF4A3C18)];
+  static const _wine = [Color(0xFF8E1630), Color(0xFF22050C)];
+  static const _all = [_red, _amber, _plum, _copper, _gold, _wine];
 
-/// `rgba(255,255,255,.4)` — picture-slot placeholder text.
-const Color _slotText = Color(0x66FFFFFF);
+  static const Map<String, (List<Color>, String)> _byCategory = {
+    'Business & Entrepreneurship': (_red, 'brief'),
+    'Marketing & Brand Growth': (_plum, 'mega'),
+    'Money, Funding & Resources': (_gold, 'coin'),
+    'Operations & Logistics': (_copper, 'bolt'),
+    'Community & Networking': (_wine, 'users'),
+    'Events & Opportunities': (_amber, 'cal'),
+    'Industry-Specific': (_plum, 'store'),
+    'Wins, Lessons & Advice': (_red, 'star'),
+  };
 
-/// 11/600, .24em, uppercase, `.85` white.
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.text, {required this.top});
-
-  final String text;
-  final double top;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(Ex.gutter, top, Ex.gutter, 0),
-      child: Text(
-        text.toUpperCase(),
-        style: const TextStyle(
-          fontFamily: Cosmic.fontFamily,
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 2.64,
-          color: _labelColor,
-        ),
-      ),
-    );
+  static LinearGradient gradient(FsGroup g) {
+    final hit = _byCategory[(g.category ?? '').trim()];
+    if (hit != null) return Xr.linear(140, hit.$1);
+    var h = 0;
+    for (final c in g.id.codeUnits) {
+      h = (h * 31 + c) & 0x7fffffff;
+    }
+    return Xr.linear(140, _all[h % _all.length]);
   }
+
+  static String icon(FsGroup g) => _byCategory[(g.category ?? '').trim()]?.$2 ?? 'users';
 }
 
-/// The 36px outlined "Start a group" pill (12/500, .08em, uppercase).
-class _OutlineChipButton extends StatelessWidget {
-  const _OutlineChipButton({required this.label, required this.onTap, this.tooltip});
-
-  final String label;
-  final VoidCallback onTap;
-  final String? tooltip;
-
-  @override
-  Widget build(BuildContext context) {
-    final pill = SizedBox(
-      height: 36,
-      child: Material(
-        color: Colors.transparent,
-        shape: const StadiumBorder(side: BorderSide(color: Colors.white)),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Center(
-              widthFactor: 1,
-              child: Text(label.toUpperCase(), style: Ex.pill.copyWith(color: Colors.white)),
-            ),
-          ),
-        ),
-      ),
-    );
-    return tooltip == null ? pill : Tooltip(message: tooltip!, child: pill);
-  }
-}
-
-/// Underline search field in the board's field vocabulary (16/500 text,
-/// 1.5px `.26` underline), with a live `onChanged` for filtering.
-class _SearchField extends StatelessWidget {
-  const _SearchField({required this.controller, required this.onChanged});
-
-  final TextEditingController controller;
-  final ValueChanged<String> onChanged;
-
-  static const _line = UnderlineInputBorder(
-    borderSide: BorderSide(color: Ex.hairline, width: 1.5),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    return TextField(
-      controller: controller,
-      onChanged: onChanged,
-      cursorColor: Ex.gold,
-      textInputAction: TextInputAction.search,
-      style: const TextStyle(
-        fontFamily: Cosmic.fontFamily,
-        fontSize: 16,
-        fontWeight: FontWeight.w500,
-        color: Colors.white,
-      ),
-      decoration: const InputDecoration(
-        hintText: 'Search groups…',
-        hintStyle: TextStyle(
-          fontFamily: Cosmic.fontFamily,
-          fontSize: 16,
-          fontWeight: FontWeight.w500,
-          color: Color(0x59FFFFFF),
-        ),
-        prefixIcon: Icon(Icons.search, size: 20, color: Ex.muted),
-        prefixIconConstraints: BoxConstraints(minWidth: 30, minHeight: 20),
-        filled: false,
-        isDense: true,
-        contentPadding: EdgeInsets.symmetric(vertical: 12),
-        border: _line,
-        enabledBorder: _line,
-        focusedBorder: UnderlineInputBorder(
-          borderSide: BorderSide(color: Colors.white, width: 1.5),
-        ),
-      ),
-    );
-  }
-}
-
-/// Group photo (or the empty `.06` slot with the group's initial).
-class _GroupPhoto extends StatelessWidget {
-  const _GroupPhoto({required this.group, required this.size, this.fill});
+/// Rounded group art: the group's photo when it has one, else its category
+/// gradient with the category icon.
+class GroupArtTile extends StatelessWidget {
+  const GroupArtTile({
+    super.key,
+    required this.group,
+    required this.size,
+    required this.radius,
+    required this.iconSize,
+    this.border,
+    this.forceIcon = false,
+  });
 
   final FsGroup group;
   final double size;
+  final double radius;
+  final double iconSize;
+  final BoxBorder? border;
 
-  /// Solid placeholder colour (Explore rows); defaults to the `.06` slot.
-  final Color? fill;
+  /// Always draw gradient + icon (e.g. the tile overlapping a photo cover).
+  final bool forceIcon;
 
   @override
   Widget build(BuildContext context) {
-    final url = group.imageUrl;
-    final initial = Text(
-      group.name.isNotEmpty ? group.name[0].toUpperCase() : '?',
-      style: TextStyle(
-        fontFamily: Cosmic.fontFamily,
-        fontSize: size >= 100 ? 28 : 18,
-        fontWeight: FontWeight.w600,
-        color: fill == null ? _slotText : Colors.black,
-      ),
+    final url = forceIcon ? '' : (group.imageUrl ?? '').trim();
+    final art = DecoratedBox(
+      decoration: BoxDecoration(gradient: GroupArt.gradient(group)),
+      child: Center(child: XrIcon(GroupArt.icon(group), size: iconSize, stroke: 1.5, color: Colors.white)),
     );
-    final placeholder = Container(
+    return Container(
       width: size,
       height: size,
-      color: fill ?? Ex.slot,
-      alignment: Alignment.center,
-      child: initial,
-    );
-    return ClipRRect(
-      borderRadius: Ex.cardRadius,
-      child: SizedBox(
-        width: size,
-        height: size,
-        child: url == null || url.isEmpty
-            ? placeholder
-            : Image.network(
-                url,
-                width: size,
-                height: size,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => placeholder,
-              ),
-      ),
-    );
-  }
-}
-
-/// Horizontal strip of 150px group tiles (AppGroups "Your groups").
-class _TileCarousel extends StatelessWidget {
-  const _TileCarousel({required this.groups, required this.uid});
-
-  final List<FsGroup> groups;
-  final String? uid;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 12 + 150 + 8 + 34 + 3 + 36,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(Ex.gutter, 12, Ex.gutter, 0),
-        itemCount: groups.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 12),
-        itemBuilder: (context, i) => _GroupTile(group: groups[i], uid: uid),
-      ),
-    );
-  }
-}
-
-class _GroupTile extends StatelessWidget {
-  const _GroupTile({required this.group, required this.uid});
-
-  final FsGroup group;
-  final String? uid;
-
-  @override
-  Widget build(BuildContext context) {
-    final joined = group.isMember(uid);
-    final threads = group.threadCount;
-    final snippet = (group.lastActivitySnippet ?? '').trim();
-    final category = (group.category ?? '').trim();
-    final counts = '${group.memberCount} members · ${threads != null ? '$threads threads' : 'Threads'}';
-    final privateNote = !joined && group.isPrivateCommunity ? ' · Private' : '';
-    return InkWell(
-      onTap: () => context.push('/groups/${group.id}'),
-      borderRadius: Ex.cardRadius,
-      child: SizedBox(
-        width: 150,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _GroupPhoto(group: group, size: 150),
-            const SizedBox(height: 8),
-            Text(
-              group.name,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Ex.cardTitle.copyWith(height: 1.2),
-            ),
-            const SizedBox(height: 3),
-            if (group.looksActiveRecently)
-              const ExEyebrow('Active')
-            else if (category.isNotEmpty)
-              Text(
-                category.toUpperCase(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Ex.eyebrow,
-              ),
-            Text(
-              snippet.isNotEmpty ? snippet : '$counts$privateNote',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Ex.meta.copyWith(fontSize: 11),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// "Suggested for you" row: 52px tile, name + meta, 36px pill.
-class _ExploreRow extends StatelessWidget {
-  const _ExploreRow({required this.group, required this.index});
-
-  final FsGroup group;
-  final int index;
-
-  @override
-  Widget build(BuildContext context) {
-    final threads = group.threadCount;
-    final category = (group.category ?? '').trim();
-    final snippet = (group.lastActivitySnippet ?? '').trim();
-    final meta = [
-      '${group.memberCount} members',
-      threads != null ? '$threads threads' : 'Threads',
-      if (category.isNotEmpty) category,
-    ].join(' · ');
-    void open() => context.push('/groups/${group.id}');
-    return InkWell(
-      onTap: open,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: _rowRule)),
-        ),
-        child: Row(
-          children: [
-            _GroupPhoto(
-              group: group,
-              size: 52,
-              fill: index.isEven ? Ex.teal : Ex.pink,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    group.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Ex.cardTitle,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ex.meta),
-                  if (snippet.isNotEmpty)
-                    Text(snippet, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ex.meta),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            // Same affordance the featured card's "Join" / "Private" label had:
-            // opens the group, where the join request lives.
-            if (group.isPrivateCommunity)
-              _RowPill(label: 'Private', onTap: open, filled: false)
-            else
-              _RowPill(label: 'View', onTap: open, filled: true),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _RowPill extends StatelessWidget {
-  const _RowPill({required this.label, required this.onTap, required this.filled});
-
-  final String label;
-  final VoidCallback onTap;
-  final bool filled;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 36,
-      child: Material(
-        color: filled ? Ex.red : Colors.transparent,
-        shape: StadiumBorder(
-          side: filled ? BorderSide.none : const BorderSide(color: Color(0xFF4A4A4A)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Center(
-              widthFactor: 1,
-              child: Text(
-                label.toUpperCase(),
-                style: Ex.pill.copyWith(color: filled ? Colors.white : Ex.muted),
-              ),
-            ),
-          ),
-        ),
-      ),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(radius), border: border),
+      child: url.isEmpty
+          ? art
+          : CachedNetworkImage(imageUrl: url, fit: BoxFit.cover, errorWidget: (_, _, _) => art),
     );
   }
 }

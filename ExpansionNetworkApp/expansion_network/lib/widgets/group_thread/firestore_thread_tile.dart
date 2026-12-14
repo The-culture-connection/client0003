@@ -1,19 +1,17 @@
 import 'dart:async';
 
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../analytics/expansion_analytics.dart';
 import '../../models/group_thread_firestore.dart';
 import '../../services/group_thread_repository.dart';
-import '../../theme/app_theme.dart';
+import '../../theme/expansion_redesign.dart';
 import '../user_profile_modal.dart';
 import 'group_comment_tree.dart';
-import '../../theme/cosmic_content.dart';
 
 /// How this tile is shown: compact card in the group feed, or full thread inside a sheet.
 enum GroupThreadTileVariant {
-  /// Rounded card; tap body/footer to open full thread. Author opens profile.
+  /// `.chip` card; tap body/footer to open full thread. Author opens profile.
   listPreview,
 
   /// Full post body + comments (e.g. bottom sheet).
@@ -40,7 +38,7 @@ Future<void> showGroupThreadDetailSheet(
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+    barrierColor: const Color(0x8C000000),
     builder: (ctx) {
       return DraggableScrollableSheet(
         expand: false,
@@ -48,53 +46,65 @@ Future<void> showGroupThreadDetailSheet(
         minChildSize: 0.45,
         maxChildSize: 0.95,
         builder: (context, scrollController) {
-          // The sheet itself is declared transparent so this surface can track
-          // the draggable sheet's bounds instead of the full modal height —
-          // which means the surface has to be supplied here, and has to be
-          // opaque. Without it the group's thread list reads straight through
-          // the open thread.
-          return Material(
-            color: AppColors.background,
+          // The modal itself is transparent so this surface tracks the
+          // draggable sheet's bounds; it has to be opaque or the group's
+          // thread list reads straight through the open thread.
+          // `.sheet` surface: 30px top radius, dark-red gradient, top border.
+          return Container(
             clipBehavior: Clip.antiAlias,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-                  child: Row(
-                    children: [
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          thread.title?.trim().isNotEmpty == true ? thread.title! : 'Thread',
-                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+            decoration: const BoxDecoration(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xFF280E12), Color(0xFF0C0608)],
+              ),
+              border: Border(top: BorderSide(color: Color(0x33FFFFFF))),
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 5,
+                    margin: const EdgeInsets.only(top: 10, bottom: 10),
+                    decoration: BoxDecoration(color: const Color(0x59FFFFFF), borderRadius: BorderRadius.circular(3)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            thread.title?.trim().isNotEmpty == true ? thread.title! : 'Thread',
+                            style: Xr.backTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close, color: AppColors.foreground),
-                        onPressed: () => Navigator.pop(ctx),
-                      ),
-                    ],
+                        const SizedBox(width: 10),
+                        XrIconButton(icon: 'x', tooltip: 'Close', onTap: () => Navigator.pop(ctx)),
+                      ],
+                    ),
                   ),
-                ),
-                const Divider(height: 1, color: AppColors.border),
-                Expanded(
-                  child: ListView(
-                    controller: scrollController,
-                    padding: const EdgeInsets.only(bottom: 24),
-                    children: [
-                      FirestoreThreadTile(
-                        variant: GroupThreadTileVariant.fullDetail,
-                        groupId: groupId,
-                        thread: thread,
-                        repo: repo,
-                      ),
-                    ],
+                  const XrHair(margin: EdgeInsets.only(top: 12)),
+                  Expanded(
+                    child: ListView(
+                      controller: scrollController,
+                      padding: EdgeInsets.only(bottom: 24 + MediaQuery.viewInsetsOf(context).bottom),
+                      children: [
+                        FirestoreThreadTile(
+                          variant: GroupThreadTileVariant.fullDetail,
+                          groupId: groupId,
+                          thread: thread,
+                          repo: repo,
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           );
         },
@@ -125,7 +135,8 @@ class _FirestoreThreadTileState extends State<FirestoreThreadTile> {
   final _replyDraft = TextEditingController();
   ({String threadId, String? commentId})? _replyTarget;
 
-  static const _destructive = Color(0xFFE57373);
+  /// Downvote colour.
+  static const _destructive = Xr.accentText;
 
   bool get _fullDetail => widget.variant == GroupThreadTileVariant.fullDetail;
 
@@ -217,7 +228,6 @@ class _FirestoreThreadTileState extends State<FirestoreThreadTile> {
   Widget build(BuildContext context) {
     final t = widget.thread;
     final previewClamp = !_fullDetail;
-    const previewMaxLines = 3;
 
     Widget voteBlock() {
       return StreamBuilder<int>(
@@ -228,45 +238,48 @@ class _FirestoreThreadTileState extends State<FirestoreThreadTile> {
           return StreamBuilder<int?>(
             stream: widget.repo.watchMyThreadVote(widget.groupId, t.id),
             builder: (context, voteSnap) {
-              final my = voteSnap.data;
-              return _VoteColumn(score: score, userVote: my, onUp: () => _vote(1), onDown: () => _vote(-1), size: 20);
+              return GroupVoteRow(
+                score: score,
+                userVote: voteSnap.data,
+                onUp: () => _vote(1),
+                onDown: () => _vote(-1),
+                destructive: _destructive,
+              );
             },
           );
         },
       );
     }
 
+    // Author row: `.av.sm` + 13/500 name + caption time (· role).
     Widget authorRow() {
+      final role = (t.authorRole ?? '').trim();
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: t.authorId.isEmpty ? null : () => showUserProfileModal(context, userId: t.authorId),
         child: Row(
           children: [
-            CircleAvatar(
-              radius: 12,
-              backgroundColor: AppColors.primary,
-              child: Text(t.initials, style: const TextStyle(fontSize: 9, color: AppColors.onPrimary)),
-            ),
-            const SizedBox(width: 8),
+            XrAvatar(name: t.authorName, seed: t.authorId.isEmpty ? t.authorName : t.authorId, size: XrAvatarSize.sm),
+            const SizedBox(width: 10),
             Expanded(
-              child: Text(
-                t.authorName,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: t.authorId.isEmpty ? AppColors.foreground : AppColors.primary,
-                ),
-                overflow: TextOverflow.ellipsis,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    t.authorName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontFamily: Xr.font, fontSize: 13, fontWeight: FontWeight.w500, color: Colors.white),
+                  ),
+                  Text(
+                    role.isEmpty ? t.timeLabel : '${t.timeLabel} · $role',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Xr.captionPlain,
+                  ),
+                ],
               ),
             ),
-            if (t.authorRole != null && t.authorRole!.isNotEmpty) ...[
-              Text(
-                ' • ${t.authorRole}',
-                style: const TextStyle(fontSize: 10, color: AppColors.mutedForeground),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-            Text(' • ${t.timeLabel}', style: const TextStyle(fontSize: 11, color: AppColors.mutedForeground)),
           ],
         ),
       );
@@ -277,30 +290,21 @@ class _FirestoreThreadTileState extends State<FirestoreThreadTile> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (t.title != null && t.title!.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              t.title!,
-              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15, color: AppColors.foreground),
-            ),
+            const SizedBox(height: 10),
+            Text(t.title!, style: Xr.wTitle),
           ],
-          const SizedBox(height: 6),
+          SizedBox(height: t.title != null && t.title!.isNotEmpty ? 4 : 10),
           Text(
             t.body,
-            style: const TextStyle(fontSize: 13, height: 1.4, color: AppColors.foreground),
-            maxLines: previewClamp ? previewMaxLines : null,
+            style: Xr.bodyText.copyWith(color: Colors.white),
+            maxLines: previewClamp ? 3 : null,
             overflow: previewClamp ? TextOverflow.ellipsis : null,
           ),
-          if (previewClamp && (t.body.length > 120 || t.body.split('\n').length > previewMaxLines)) ...[
-            const SizedBox(height: 4),
-            Text(
-              'Tap card to read full thread',
-              style: TextStyle(fontSize: 11, color: AppColors.primary.withValues(alpha: 0.9)),
-            ),
-          ],
         ],
       );
     }
 
+    // `.caption` with the msg icon: real comment count, then the vote row.
     Widget footerRow() {
       return Row(
         children: [
@@ -310,20 +314,15 @@ class _FirestoreThreadTileState extends State<FirestoreThreadTile> {
               final n = cs.data?.length ?? 0;
               return Row(
                 children: [
-                  Icon(Icons.chat_bubble_outline, size: 16, color: AppColors.mutedForeground),
-                  const SizedBox(width: 4),
-                  Text(
-                    '$n ${n == 1 ? 'comment' : 'comments'}',
-                    style: const TextStyle(fontSize: 12, color: AppColors.mutedForeground),
-                  ),
+                  const XrIcon('msg', size: 12, color: Xr.faint),
+                  const SizedBox(width: 5),
+                  Text('$n ${n == 1 ? 'comment' : 'comments'}', style: Xr.captionPlain),
                 ],
               );
             },
           ),
-          const SizedBox(width: 16),
-          const Icon(Icons.share_outlined, size: 16, color: AppColors.mutedForeground),
-          const SizedBox(width: 4),
-          const Text('Share', style: TextStyle(fontSize: 12, color: AppColors.mutedForeground)),
+          const Spacer(),
+          voteBlock(),
         ],
       );
     }
@@ -334,31 +333,29 @@ class _FirestoreThreadTileState extends State<FirestoreThreadTile> {
         authorRow(),
         titleAndBody(),
         const SizedBox(height: 8),
-        if (_fullDetail)
-          footerRow()
-        else
-          Row(
-            children: [
-              Expanded(child: footerRow()),
-              const Icon(Icons.chevron_right, color: AppColors.mutedForeground, size: 22),
-            ],
-          ),
+        footerRow(),
         if (_fullDetail) ...[
-          const Divider(height: 24, color: AppColors.border),
+          const XrHair(margin: EdgeInsets.only(top: 8, bottom: 12)),
           _replyComposer(
-            hint: 'Write a comment...',
+            hint: 'Write a comment…',
             show: _replyTarget?.threadId == t.id && _replyTarget?.commentId == null,
             onSubmit: () => _submitComment(parentId: null),
           ),
           if (_replyTarget?.threadId != t.id || _replyTarget?.commentId != null)
-            TextButton.icon(
-              onPressed: () => setState(() {
-                _replyTarget = (threadId: t.id, commentId: null);
-                _replyDraft.clear();
-              }),
-              icon: const Icon(Icons.chat_bubble_outline, size: 14, color: AppColors.mutedForeground),
-              label: const Text('Add a comment', style: TextStyle(fontSize: 12, color: AppColors.mutedForeground)),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: XrPill(
+                label: 'Add a comment',
+                icon: 'msg',
+                kind: XrPillKind.ghost,
+                small: true,
+                onPressed: () => setState(() {
+                  _replyTarget = (threadId: t.id, commentId: null);
+                  _replyDraft.clear();
+                }),
+              ),
             ),
+          const SizedBox(height: 12),
           StreamBuilder<List<FsGroupComment>>(
             stream: widget.repo.watchComments(widget.groupId, t.id),
             builder: (context, snap) {
@@ -366,10 +363,7 @@ class _FirestoreThreadTileState extends State<FirestoreThreadTile> {
               if (list.isEmpty) {
                 return const Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text(
-                    'No comments yet. Be the first to comment!',
-                    style: TextStyle(fontSize: 11, color: AppColors.mutedForeground, fontStyle: FontStyle.italic),
-                  ),
+                  child: Text('No comments yet. Be the first to comment!', style: Xr.caption),
                 );
               }
               final roots = list.where((c) => c.parentCommentId == null || c.parentCommentId!.isEmpty).toList();
@@ -403,129 +397,20 @@ class _FirestoreThreadTileState extends State<FirestoreThreadTile> {
       ],
     );
 
-    final inner = Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        voteBlock(),
-        const SizedBox(width: 8),
-        Expanded(child: contentColumn),
-      ],
-    );
-
     if (_fullDetail) {
-      return Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 8), child: inner);
+      return Padding(padding: const EdgeInsets.fromLTRB(20, 16, 20, 8), child: contentColumn);
     }
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Material(
-        color: AppColors.glassFill,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: Cosmic.chipRadius,
-          side: const BorderSide(color: AppColors.border),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: _openFullThread,
-          child: Padding(padding: const EdgeInsets.all(12), child: inner),
-        ),
-      ),
-    );
+    return XrChip(onTap: _openFullThread, child: contentColumn);
   }
 
   Widget _replyComposer({required String hint, required bool show, required VoidCallback onSubmit}) {
     if (!show) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _replyDraft,
-                style: const TextStyle(fontSize: 13, color: AppColors.foreground),
-                decoration: InputDecoration(
-                  hintText: hint,
-                  isDense: true,
-                  filled: true,
-                  fillColor: AppColors.secondary,
-                  border: OutlineInputBorder(borderRadius: Cosmic.chipRadius, borderSide: BorderSide.none),
-                ),
-                onSubmitted: (_) => onSubmit(),
-              ),
-            ),
-            IconButton(
-              icon: const Icon(Icons.send, color: AppColors.primary),
-              onPressed: onSubmit,
-            ),
-          ],
-        ),
-        TextButton(
-          onPressed: () => setState(() => _replyTarget = null),
-          child: const Text('Cancel', style: TextStyle(fontSize: 12)),
-        ),
-      ],
-    );
-  }
-}
-
-class _VoteColumn extends StatelessWidget {
-  const _VoteColumn({
-    required this.score,
-    required this.userVote,
-    required this.onUp,
-    required this.onDown,
-    required this.size,
-  });
-
-  final int score;
-  final int? userVote;
-  final VoidCallback onUp;
-  final VoidCallback onDown;
-  final double size;
-
-  static const _destructive = Color(0xFFE57373);
-
-  @override
-  Widget build(BuildContext context) {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    final disabled = uid == null;
-    return Column(
-      children: [
-        IconButton(
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 32, minHeight: 28),
-          icon: Icon(
-            Icons.keyboard_arrow_up,
-            size: size,
-            color: userVote == 1 ? AppColors.primary : AppColors.mutedForeground,
-          ),
-          onPressed: disabled ? null : onUp,
-        ),
-        Text(
-          '$score',
-          style: TextStyle(
-            fontSize: size > 16 ? 14 : 12,
-            fontWeight: FontWeight.bold,
-            color: userVote == 1
-                ? AppColors.primary
-                : userVote == -1
-                ? _destructive
-                : AppColors.foreground,
-          ),
-        ),
-        IconButton(
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 32, minHeight: 28),
-          icon: Icon(
-            Icons.keyboard_arrow_down,
-            size: size,
-            color: userVote == -1 ? _destructive : AppColors.mutedForeground,
-          ),
-          onPressed: disabled ? null : onDown,
-        ),
-      ],
+    return GroupReplyField(
+      controller: _replyDraft,
+      hint: hint,
+      onSubmit: onSubmit,
+      onCancel: () => setState(() => _replyTarget = null),
     );
   }
 }

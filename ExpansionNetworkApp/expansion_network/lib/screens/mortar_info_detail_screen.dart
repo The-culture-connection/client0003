@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../analytics/expansion_analytics.dart';
 import '../models/mortar_info_post.dart';
 import '../services/mortar_info_repository.dart';
-import '../theme/app_theme.dart';
+import '../theme/expansion_redesign.dart';
 import '../widgets/mortar_info_feed_tile.dart';
 
 class MortarInfoDetailScreen extends StatefulWidget {
@@ -18,6 +18,8 @@ class MortarInfoDetailScreen extends StatefulWidget {
 }
 
 class _MortarInfoDetailScreenState extends State<MortarInfoDetailScreen> {
+  late final Future<MortarInfoPost?> _future = MortarInfoRepository().getPost(widget.postId);
+
   @override
   void initState() {
     super.initState();
@@ -34,37 +36,28 @@ class _MortarInfoDetailScreenState extends State<MortarInfoDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final repo = MortarInfoRepository();
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('MORTAR')),
-      body: FutureBuilder<MortarInfoPost?>(
-        future: repo.getPost(widget.postId),
-        builder: (context, snap) {
-          if (snap.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator(color: AppColors.primary));
-          }
-          final post = snap.data;
-          if (post == null) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'This post is unavailable or was removed.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: AppColors.mutedForeground),
-                ),
-              ),
-            );
-          }
-          return SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-            child: MortarInfoFeedTile(
-              post: post,
-              compact: false,
+    return XrPage(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const XrBackBar(title: 'MORTAR'),
+            FutureBuilder<MortarInfoPost?>(
+              future: _future,
+              builder: (context, snap) {
+                if (snap.connectionState != ConnectionState.done) {
+                  return const XrLoading();
+                }
+                final post = snap.data;
+                if (post == null) {
+                  return const XrEmpty('This post is unavailable or was removed.');
+                }
+                return MortarInfoFeedTile(post: post, compact: false);
+              },
             ),
-          );
-        },
+          ],
+        ),
       ),
     );
   }

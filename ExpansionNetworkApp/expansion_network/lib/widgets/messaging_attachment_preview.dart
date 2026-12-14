@@ -6,11 +6,11 @@ import '../models/explore_job.dart';
 import '../models/explore_skill_listing.dart';
 import '../services/events_repository.dart';
 import '../services/explore_listings_repository.dart';
-import '../theme/app_theme.dart';
+import '../theme/expansion_redesign.dart';
 import '../utils/relative_time.dart';
-import '../theme/cosmic_content.dart';
 
-/// Inline card for a job, skill listing, or event inside a DM bubble.
+/// Inline card for a job, skill listing, or event inside a DM — a small
+/// `.chip` (Expansion redesign kit).
 class MessagingAttachmentPreview extends StatelessWidget {
   const MessagingAttachmentPreview({
     super.key,
@@ -56,7 +56,7 @@ class _JobAttachmentCard extends StatelessWidget {
         }
         return _cardShell(
           context,
-          icon: Icons.work_outline,
+          icon: 'brief',
           title: j.title,
           subtitle: [
             if (j.skillsSeeking.isNotEmpty) 'Seeking: ${j.skillsSeeking.join(' · ')}',
@@ -64,7 +64,7 @@ class _JobAttachmentCard extends StatelessWidget {
             if (j.company != null && j.company!.isNotEmpty) j.company!,
             if (j.location != null && j.location!.isNotEmpty) j.location!,
           ].where((e) => e.isNotEmpty).join(' · '),
-          onTap: compact ? null : () => context.push('/explore'),
+          onTap: compact ? null : () => context.push('/explore?filter=jobs'),
         );
       },
     );
@@ -95,7 +95,7 @@ class _SkillAttachmentCard extends StatelessWidget {
         ].where((e) => e.isNotEmpty).join(' · ');
         return _cardShell(
           context,
-          icon: Icons.psychology_outlined,
+          icon: 'spark',
           title: s.title,
           subtitle: skillSub.isNotEmpty ? skillSub : 'Skill offering',
           onTap: compact ? null : () => context.push('/explore/skills'),
@@ -123,7 +123,7 @@ class _EventAttachmentCard extends StatelessWidget {
         }
         return _cardShell(
           context,
-          icon: Icons.event_outlined,
+          icon: 'cal',
           title: e.title,
           subtitle: '${e.date != null ? formatEventDate(e.date) : 'TBD'} · ${e.time}',
           onTap: compact ? null : () => context.push('/events/$id'),
@@ -134,59 +134,44 @@ class _EventAttachmentCard extends StatelessWidget {
 }
 
 Widget _loadingOrMissing(bool loading, String label) {
-  return Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(10),
-    decoration: BoxDecoration(
-      color: AppColors.secondary,
-      borderRadius: Cosmic.chipRadius,
-      border: Border.all(color: AppColors.border),
-    ),
-    child: Text(
-      loading ? 'Loading $label…' : '$label unavailable',
-      style: const TextStyle(fontSize: 12, color: AppColors.mutedForeground),
-    ),
+  return XrChip(
+    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+    child: Text(loading ? 'Loading $label…' : '$label unavailable', style: Xr.captionPlain),
   );
 }
 
 Widget _cardShell(
   BuildContext context, {
-  required IconData icon,
+  required String icon,
   required String title,
   required String subtitle,
   VoidCallback? onTap,
 }) {
-  final child = Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(10),
-    decoration: BoxDecoration(
-      color: Color(0xE6000000),
-      borderRadius: Cosmic.chipRadius,
-      border: Border.all(color: AppColors.border),
-    ),
+  return XrChip(
+    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+    onTap: onTap,
     child: Row(
       children: [
-        Icon(icon, size: 22, color: AppColors.primary),
+        XrIcon(icon, size: 16, color: Xr.accentText),
         const SizedBox(width: 10),
-        Expanded(
+        Flexible(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontFamily: Xr.font, fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white),
+              ),
               if (subtitle.isNotEmpty)
-                Text(
-                  subtitle,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11, color: AppColors.mutedForeground),
-                ),
+                Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: Xr.listSub.copyWith(fontSize: 10.5)),
             ],
           ),
         ),
-        if (onTap != null) const Icon(Icons.chevron_right, size: 18, color: AppColors.mutedForeground),
+        if (onTap != null) ...[const SizedBox(width: 8), const XrIcon('chev', size: 14, color: Xr.muted)],
       ],
     ),
   );
-  if (onTap == null) return child;
-  return InkWell(onTap: onTap, borderRadius: Cosmic.chipRadius, child: child);
 }

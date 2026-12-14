@@ -11,8 +11,7 @@ import '../analytics/expansion_analytics.dart';
 import '../router/feed_post_navigation.dart';
 import '../services/feed_posts_repository.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/cosmic.dart';
-import '../theme/expansion_board.dart';
+import '../theme/expansion_redesign.dart';
 import '../utils/content_action_guard.dart';
 
 /// Create a community feed post: description and optional image (no separate title/category in UI).
@@ -35,12 +34,33 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   XFile? _pickedImage;
   Uint8List? _pickedPreviewBytes;
 
+  /// Author row (the signed-in member).
+  String _myName = '';
+  String? _myPhoto;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(ExpansionAnalytics.log('feed_post_compose_started', sourceScreen: 'feed_post_compose'));
     });
+    unawaited(_loadMe());
+  }
+
+  Future<void> _loadMe() async {
+    final u = FirebaseAuth.instance.currentUser;
+    if (u == null) return;
+    try {
+      final d = await _users.getUserDoc(u.uid);
+      if (!mounted) return;
+      final fn = _s(d?['first_name']) ?? _s(d?['firstName']);
+      final ln = _s(d?['last_name']) ?? _s(d?['lastName']);
+      final combined = '${fn ?? ''} ${ln ?? ''}'.trim();
+      setState(() {
+        _myName = combined.isNotEmpty ? combined : (u.displayName ?? u.email ?? 'Member');
+        _myPhoto = _s(d?['photo_url']) ?? u.photoURL;
+      });
+    } catch (_) {}
   }
 
   @override
@@ -187,197 +207,111 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
   String? _s(dynamic v) => v is String && v.trim().isNotEmpty ? v.trim() : null;
 
+  void _close() {
+    if (_saving) return;
+    context.canPop() ? context.pop() : context.go('/home');
+  }
 
   @override
   Widget build(BuildContext context) {
-    // Claude Design "Current app style" › AppCreatePost.dc.html.
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: Stack(
+    // Mockup `VIEWS.compose`: x / "New post" / Post pill, author row, bare
+    // 16px text area, photo preview card with a remove x. Posts always go to
+    // everyone, so "Everyone" is a plain label (no audience picker), and
+    // the mockup's member tagging / "Add to" group & location are not
+    // supported by the app and are left out.
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final name = _myName.isEmpty ? 'Me' : _myName;
+    return XrPage(
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40 + MediaQuery.paddingOf(context).bottom),
         children: [
-          const ExRedPlanet(),
-          SafeArea(
-            bottom: false,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 44,
-                        height: 44,
-                        child: IconButton(
-                          padding: EdgeInsets.zero,
-                          tooltip: 'Back',
-                          icon: const Icon(Icons.close, size: 22, color: Colors.white),
-                          onPressed: _saving
-                              ? null
-                              : () => context.canPop() ? context.pop() : context.go('/home'),
-                        ),
-                      ),
-                      const Spacer(),
-                      Padding(
-                        padding: const EdgeInsets.only(right: 10),
-                        child: ExPill(
-                          label: 'Post',
-                          height: 36,
-                          expand: false,
-                          busy: _saving,
-                          onPressed: _saving ? null : _submit,
-                        ),
-                      ),
-                    ],
-                  ),
+          XrBackBar(
+            backIcon: 'x',
+            title: 'New post',
+            onBack: _close,
+            trailing: XrPill(label: 'Post', small: true, busy: _saving, onPressed: _saving ? null : _submit),
+          ),
+          Row(
+            children: [
+              XrAvatar(photoUrl: _myPhoto, name: name, seed: uid, size: XrAvatarSize.sm),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _myName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontFamily: Xr.font, fontSize: 13.5, fontWeight: FontWeight.w600, color: Colors.white),
+                    ),
+                    const SizedBox(height: 4),
+                    const XrTag('Everyone', icon: 'globe', compact: true),
+                  ],
                 ),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 40),
-                    children: [
-                      Text(
-                        'Post to the board',
-                        style: Ex.screenTitle.copyWith(fontSize: 27, letterSpacing: 0.27),
-                      ),
-                      const SizedBox(height: 22),
-                      Text('Details'.toUpperCase(), style: Ex.eyebrow.copyWith(color: Ex.muted)),
-                      const SizedBox(height: 6),
-                      TextField(
-                        controller: _details,
-                        maxLines: 8,
-                        minLines: 3,
-                        enabled: !_saving,
-                        cursorColor: Ex.gold,
-                        style: _CP.input,
-                        decoration: InputDecoration(
-                          hintText: 'What would you like to share?',
-                          hintStyle: _CP.input.copyWith(color: const Color(0x59FFFFFF)),
-                          filled: false,
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(vertical: 6),
-                          border: _CP.line,
-                          enabledBorder: _CP.line,
-                          disabledBorder: _CP.line,
-                          focusedBorder: const UnderlineInputBorder(
-                            borderSide: BorderSide(color: Colors.white, width: 1.5),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      if (_pickedImage == null)
-                        _PhotoSlot(onTap: _saving ? null : _pickImage)
-                      else
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            ClipRRect(
-                              borderRadius: Ex.cardRadius,
-                              child: _pickedPreviewBytes != null
-                                  ? Image.memory(_pickedPreviewBytes!, fit: BoxFit.cover)
-                                  : const SizedBox(
-                                      height: 200,
-                                      child: Center(child: CircularProgressIndicator(color: Colors.white)),
-                                    ),
-                            ),
-                            ExTextLink(
-                              label: 'Remove image',
-                              center: false,
-                              onTap: _clearImage,
-                            ),
-                          ],
-                        ),
-                    ],
-                  ),
-                ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          IgnorePointer(
+            ignoring: _saving,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 130),
+              child: XrTextArea(
+                controller: _details,
+                hint: 'What do you want to share?',
+                bare: true,
+                minLines: 5,
+                maxLines: 14,
+              ),
             ),
           ),
+          const SizedBox(height: 14),
+          if (_pickedImage == null)
+            Semantics(
+              button: true,
+              label: 'Add a photo',
+              child: XrChip(
+                onTap: _saving ? null : _pickImage,
+                child: const Row(
+                  children: [
+                    XrIcon('image', size: 18, color: Xr.strong),
+                    SizedBox(width: 10),
+                    Text('Add a photo', style: TextStyle(fontFamily: Xr.font, fontSize: 13, color: Xr.strong)),
+                  ],
+                ),
+              ),
+            )
+          else
+            Container(
+              height: 140,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: const Color(0x0DFFFFFF),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: Xr.chipBorder),
+              ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (_pickedPreviewBytes != null)
+                    Image.memory(_pickedPreviewBytes!, fit: BoxFit.cover)
+                  else
+                    const XrLoading(padding: EdgeInsets.zero),
+                  Positioned(
+                    top: 10,
+                    right: 10,
+                    child: Semantics(
+                      button: true,
+                      label: 'Remove image',
+                      child: XrIconButton(icon: 'x', size: 30, round: true, tooltip: 'Remove image', onTap: _clearImage),
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );
   }
-}
-
-abstract final class _CP {
-  /// Details textarea — 14px white.
-  static const TextStyle input = TextStyle(
-    fontFamily: Cosmic.fontFamily,
-    fontSize: 14,
-    color: Colors.white,
-  );
-
-  static const UnderlineInputBorder line = UnderlineInputBorder(
-    borderSide: BorderSide(color: Ex.hairline, width: 1.5),
-  );
-}
-
-/// "Add a photo" slot: 110px, 1px dashed `.26` stadium over the `.06` fill,
-/// 12/600 label at `.45`.
-class _PhotoSlot extends StatelessWidget {
-  const _PhotoSlot({required this.onTap});
-
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: 'Add a photo',
-      child: Material(
-        color: Ex.slot,
-        shape: const StadiumBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: CustomPaint(
-            painter: const _DashedStadiumPainter(color: Ex.hairline),
-            child: const SizedBox(
-              height: 110,
-              width: double.infinity,
-              child: Center(
-                child: Text(
-                  'Add a photo',
-                  style: TextStyle(
-                    fontFamily: Cosmic.fontFamily,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: Ex.faint,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DashedStadiumPainter extends CustomPainter {
-  const _DashedStadiumPainter({required this.color});
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = (Offset.zero & size).deflate(0.5);
-    final path = Path()
-      ..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(rect.shortestSide / 2)));
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    const dash = 3.0;
-    const gap = 3.0;
-    for (final metric in path.computeMetrics()) {
-      var d = 0.0;
-      while (d < metric.length) {
-        canvas.drawPath(metric.extractPath(d, d + dash), paint);
-        d += dash + gap;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DashedStadiumPainter oldDelegate) => oldDelegate.color != color;
 }

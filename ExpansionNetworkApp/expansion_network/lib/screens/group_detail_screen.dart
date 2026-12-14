@@ -8,16 +8,21 @@ import 'package:go_router/go_router.dart';
 
 import '../analytics/expansion_analytics.dart';
 import '../models/group_thread_firestore.dart';
+import '../profile/profile_utils.dart';
 import '../services/group_thread_repository.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/cosmic.dart';
-import '../theme/expansion_board.dart';
+import '../theme/expansion_redesign.dart';
 import '../utils/content_action_guard.dart';
 import '../utils/staff_claims.dart';
 import '../widgets/group_thread/firestore_thread_tile.dart';
 import '../widgets/user_profile_modal.dart';
+import 'groups_screen.dart' show GroupArt, GroupArtTile;
 
 /// Community hub (`groups_mobile`): each item in the list is a **thread** (like a Reddit post).
+///
+/// Ported from the Expansion redesign mockup (`VIEWS.group`): cover + icon
+/// tile, title, access line, member avatars, membership actions, then
+/// Threads / Members / About tabs.
 class GroupDetailScreen extends StatefulWidget {
   const GroupDetailScreen({required this.groupId, super.key});
 
@@ -33,6 +38,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   final _repo = GroupThreadRepository();
   final _users = UserProfileRepository();
   final _scroll = ScrollController();
+  late final Stream<FsGroup?> _group = _repo.watchGroup(widget.groupId);
 
   _GroupTab _tab = _GroupTab.feed;
   GroupThreadSort _sort = GroupThreadSort.newest;
@@ -41,13 +47,17 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   bool _loading = true;
   bool _loadingMore = false;
   bool _hasMore = true;
-  bool _showCreatePost = false;
   final _newTitle = TextEditingController();
   final _newBody = TextEditingController();
   bool _busyJoin = false;
-  bool _communityAboutExpanded = false;
   bool _groupDetailNotFoundLogged = false;
   bool _groupWatchStreamErrorLogged = false;
+
+  /// `users/{uid}` lookups for member names / photos, one per uid.
+  final Map<String, Future<Map<String, dynamic>?>> _memberDocs = {};
+
+  Future<Map<String, dynamic>?> _memberDoc(String uid) =>
+      _memberDocs.putIfAbsent(uid, () => _users.getUserDoc(uid).catchError((Object _) => null));
 
   @override
   void initState() {
@@ -75,6 +85,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   }
 
   void _onScroll() {
+    if (_tab != _GroupTab.feed) return;
     if (!_hasMore || _loadingMore || _loading) return;
     final pos = _scroll.position;
     if (pos.pixels > pos.maxScrollExtent - 320) {
@@ -174,15 +185,9 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
             sourceScreen: 'group_detail',
           );
         }
+        if (!mounted) return;
+        showXrToast(context, r.pending ? 'Request sent — an admin will review.' : 'You joined ${g.name}.');
       }
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            r.pending ? 'Request sent — an admin will review.' : 'You joined ${g.name}.',
-          ),
-        ),
-      );
     } catch (e) {
       unawaited(
         ExpansionAnalytics.log(
@@ -199,14 +204,27 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   }
 
   Future<void> _leave(FsGroup g) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Leave group?'),
-        content: Text('You will stop seeing posts in ${g.name}.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Leave')),
+    final ok = await showXrSheet<bool>(
+      context,
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Leave group?', style: Xr.h2),
+          const SizedBox(height: 8),
+          Text('You will stop seeing posts in ${g.name}.', style: Xr.bodyText),
+          const SizedBox(height: 22),
+          Row(
+            children: [
+              Expanded(
+                child: XrPill(label: 'Cancel', kind: XrPillKind.ghost, block: true, onPressed: () => Navigator.pop(ctx, false)),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: XrPill(label: 'Leave', block: true, onPressed: () => Navigator.pop(ctx, true)),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -221,7 +239,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
         ),
       );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('You left the group.')));
+        showXrToast(context, 'You left the group.');
         context.pop();
       }
     } catch (e) {
@@ -229,11 +247,12 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
     }
   }
 
-  Future<void> _submitPost() async {
+  /// Returns true when the thread was created.
+  Future<bool> _submitPost() async {
     final body = _newBody.text.trim();
-    if (body.isEmpty) return;
+    if (body.isEmpty) return false;
     if (await blockContentActionIfSuspended(context, blockedSurfaceEvent: 'group_create_thread_blocked_suspended')) {
-      return;
+      return false;
     }
     try {
       final threadId = await _repo.createThread(
@@ -247,13 +266,11 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
         sourceScreen: 'group_detail',
         extra: <String, Object?>{'group_id': widget.groupId},
       );
-      if (!mounted) return;
-      setState(() {
-        _showCreatePost = false;
-        _newTitle.clear();
-        _newBody.clear();
-      });
-      await _loadFirstPage();
+      if (!mounted) return true;
+      _newTitle.clear();
+      _newBody.clear();
+      unawaited(_loadFirstPage());
+      return true;
     } catch (e) {
       unawaited(
         ExpansionAnalytics.log(
@@ -264,16 +281,87 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
         ),
       );
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      return false;
     }
   }
 
+  Future<void> _openCreatePost(String groupName) async {
+    unawaited(
+      ExpansionAnalytics.log(
+        'group_create_thread_opened',
+        entityId: widget.groupId,
+        sourceScreen: 'group_detail',
+      ),
+    );
+    if (await blockContentActionIfSuspended(context, blockedSurfaceEvent: 'group_create_thread_blocked_suspended')) {
+      return;
+    }
+    if (!mounted) return;
+    var publishing = false;
+    await showXrSheet<void>(
+      context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Expanded(child: Text('New thread', style: Xr.h2)),
+                  XrIconButton(icon: 'x', tooltip: 'Close', onTap: () => Navigator.pop(ctx)),
+                ],
+              ),
+              const SizedBox(height: 6),
+              XrEyebrow('Posting to $groupName'),
+              const XrLabel('Title'),
+              XrInput(controller: _newTitle, hint: 'Title (optional)'),
+              const XrLabel('Post *'),
+              XrTextArea(
+                controller: _newBody,
+                hint: 'What do you want to share?',
+                minLines: 4,
+                maxLines: 8,
+                onChanged: (_) => setSheet(() {}),
+              ),
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  Expanded(
+                    child: XrPill(label: 'Cancel', kind: XrPillKind.ghost, block: true, onPressed: () => Navigator.pop(ctx)),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: XrPill(
+                      label: 'Publish',
+                      block: true,
+                      busy: publishing,
+                      onPressed: _newBody.text.trim().isEmpty
+                          ? null
+                          : () async {
+                              setSheet(() => publishing = true);
+                              final ok = await _submitPost();
+                              if (!ctx.mounted) return;
+                              setSheet(() => publishing = false);
+                              if (ok) Navigator.pop(ctx);
+                            },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final uid = FirebaseAuth.instance.currentUser?.uid;
 
     return StreamBuilder<FsGroup?>(
-      stream: _repo.watchGroup(widget.groupId),
+      stream: _group,
       builder: (context, snap) {
         if (snap.hasError) {
           if (!_groupWatchStreamErrorLogged) {
@@ -290,18 +378,11 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
               );
             });
           }
-          return Scaffold(
-            backgroundColor: Colors.transparent,
-            appBar: _plainAppBar(),
-            body: _centeredMessage('Could not load group.\n${snap.error}'),
-          );
+          return _plainPage(XrEmpty('Could not load group.\n${snap.error}'));
         }
         final g = snap.data;
         if (snap.connectionState == ConnectionState.waiting && g == null) {
-          return const Scaffold(
-            backgroundColor: Colors.transparent,
-            body: Center(child: CircularProgressIndicator(color: Ex.red)),
-          );
+          return _plainPage(const XrLoading());
         }
         if (g == null) {
           if (!_groupDetailNotFoundLogged) {
@@ -314,11 +395,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
               ),
             );
           }
-          return Scaffold(
-            backgroundColor: Colors.transparent,
-            appBar: _plainAppBar(),
-            body: _centeredMessage('Group not found or you cannot view it.'),
-          );
+          return _plainPage(const XrEmpty('Group not found or you cannot view it.'));
         }
 
         final joined = g.isMember(uid);
@@ -329,56 +406,26 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
           future: canManageMobileGroup(uid: uid, createdBy: g.createdBy),
           builder: (context, manageSnap) {
             final canManage = manageSnap.data == true;
-            final bottomInset = MediaQuery.paddingOf(context).bottom;
+            final bottom = 40 + MediaQuery.paddingOf(context).bottom;
             return Scaffold(
-              backgroundColor: Colors.transparent,
+              backgroundColor: Colors.black,
               body: Stack(
                 children: [
-                  const ExRedPlanet(),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _header(g, joined, pending, canManage),
-                      Expanded(
-                        child: MediaQuery.removePadding(
-                          context: context,
-                          removeTop: true,
-                          child: switch (_tab) {
-                            _GroupTab.feed => _feedTab(g, joined, pending),
-                            _GroupTab.members => _membersTab(g),
-                            _GroupTab.about => _aboutTab(g, joined),
-                          },
-                        ),
+                  const Positioned.fill(child: XrField()),
+                  CustomScrollView(
+                    controller: _scroll,
+                    slivers: [
+                      SliverToBoxAdapter(child: _header(g, joined, pending, canManage, uid)),
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(Xr.gutter, 0, Xr.gutter, bottom),
+                        sliver: switch (_tab) {
+                          _GroupTab.feed => _feedTab(g, joined, pending),
+                          _GroupTab.members => _membersTab(g),
+                          _GroupTab.about => _aboutTab(g, joined),
+                        },
                       ),
                     ],
                   ),
-                  if (_showCreatePost) _createPostSheet(g.name),
-                  if (joined && _tab == _GroupTab.feed && !_showCreatePost)
-                    Positioned(
-                      right: Ex.gutter,
-                      bottom: 24 + bottomInset,
-                      child: FloatingActionButton(
-                        tooltip: 'New thread',
-                        onPressed: () async {
-                          unawaited(
-                            ExpansionAnalytics.log(
-                              'group_create_thread_opened',
-                              entityId: widget.groupId,
-                              sourceScreen: 'group_detail',
-                            ),
-                          );
-                          if (await blockContentActionIfSuspended(context, blockedSurfaceEvent: 'group_create_thread_blocked_suspended')) {
-                            return;
-                          }
-                          if (mounted) setState(() => _showCreatePost = true);
-                        },
-                        backgroundColor: Ex.red,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: const CircleBorder(),
-                        child: const Icon(Icons.add),
-                      ),
-                    ),
                 ],
               ),
             );
@@ -388,375 +435,264 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
     );
   }
 
-  PreferredSizeWidget _plainAppBar() {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      surfaceTintColor: Colors.transparent,
-      foregroundColor: Colors.white,
-      elevation: 0,
-      title: const Text('Group', style: TextStyle(fontFamily: Cosmic.fontFamily, fontSize: 16, fontWeight: FontWeight.w600)),
-    );
-  }
-
-  Widget _centeredMessage(String text) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: Ex.gutter),
-        child: Text(text, textAlign: TextAlign.center, style: Ex.meta),
+  /// Error / loading / not-found states: field + back bar.
+  Widget _plainPage(Widget body) {
+    return XrPage(
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40),
+        children: [
+          XrBackBar(title: 'Group', onBack: _back),
+          body,
+        ],
       ),
     );
   }
 
-  /// AppGroupDetail header: 200px cover (incl. status bar) with round black
-  /// back button, 23/600 title, meta + join pill row, underline tabs.
-  Widget _header(FsGroup g, bool joined, bool pending, bool canManage) {
+  // Deep links land here with no stack — fall back to Groups.
+  void _back() => context.canPop() ? context.pop() : context.go('/groups');
+
+  /// `VIEWS.group` header: 170px cover, 78px icon tile overlapping it,
+  /// `.h2` title, access caption, avatars + member count, action pills, tabs.
+  Widget _header(FsGroup g, bool joined, bool pending, bool canManage, String? uid) {
     final top = MediaQuery.paddingOf(context).top;
-    final url = g.imageUrl;
+    final category = (g.category ?? '').trim();
+    final (String accessIcon, String access) = g.isPrivateCommunity
+        ? ('lock', 'Private group')
+        : g.status == 'Open'
+            ? ('globe', 'Open group')
+            : ('lock', 'Members-only group');
+    final n = g.memberCount;
     final threads = g.threadCount;
-    final meta = [
-      '${g.memberCount} members',
-      threads != null ? '$threads threads' : 'Threads',
-      g.status == 'Open' ? 'Open' : 'Closed',
-      if (g.isPrivateCommunity) 'Private',
+    final countLine = [
+      '$n ${n == 1 ? 'member' : 'members'}',
+      if (threads != null) '$threads ${threads == 1 ? 'thread' : 'threads'}',
     ].join(' · ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          height: 156 + top,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (url != null && url.isNotEmpty)
-                Image.network(
-                  url,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => const ColoredBox(color: Ex.slot),
-                )
-              else
-                const ColoredBox(color: Ex.slot),
+        Stack(
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                XrCover(imageUrl: g.imageUrl, background: GroupArt.gradient(g), height: 124),
+                // The 78px tile overlaps the cover by 40 (`margin-top:-40px`).
+                const SizedBox(height: 38),
+              ],
+            ),
+            Positioned(
+              left: Xr.gutter,
+              bottom: 0,
+              child: GroupArtTile(
+                group: g,
+                size: 78,
+                radius: 22,
+                iconSize: 32,
+                forceIcon: true,
+                border: Border.all(color: Colors.black, width: 3),
+              ),
+            ),
+            Positioned(
+              top: top + 8,
+              left: Xr.gutter,
+              child: XrIconButton(icon: 'back', tooltip: 'Back to groups', onTap: _back),
+            ),
+            if (canManage)
               Positioned(
                 top: top + 8,
-                left: 12,
-                child: _CircleIconButton(
-                  icon: Icons.chevron_left_rounded,
-                  tooltip: 'Back to groups',
-                  // Deep links land here with no stack — fall back to Groups.
-                  onTap: () => context.canPop() ? context.pop() : context.go('/groups'),
+                right: Xr.gutter,
+                child: XrIconButton(
+                  icon: 'edit',
+                  tooltip: 'Edit community',
+                  onTap: () => context.push('/groups/${widget.groupId}/edit'),
                 ),
               ),
-              if (canManage)
-                Positioned(
-                  top: top + 8,
-                  right: 12,
-                  child: _CircleIconButton(
-                    icon: Icons.edit_outlined,
-                    iconSize: 18,
-                    tooltip: 'Edit community',
-                    onTap: () => context.push('/groups/${widget.groupId}/edit'),
-                  ),
-                ),
-            ],
-          ),
+          ],
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(Ex.gutter, 18, Ex.gutter, 0),
+          padding: const EdgeInsets.symmetric(horizontal: Xr.gutter),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                g.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontFamily: Cosmic.fontFamily,
-                  fontSize: 23,
-                  height: 1.15,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.23,
-                  color: Colors.white,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(meta, maxLines: 2, overflow: TextOverflow.ellipsis, style: Ex.meta),
-                  ),
-                  const SizedBox(width: 12),
-                  _membershipPill(g, joined, pending),
-                ],
-              ),
-            ],
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 12),
+                    Text(g.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: Xr.h2),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        XrIcon(accessIcon, size: 11, color: Xr.faint),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            category.isEmpty ? access : '$access · $category',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Xr.captionPlain,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        _MemberAvatars(ids: g.memberIds.take(3).toList(), lookup: _memberDoc),
+                        if (g.memberIds.isNotEmpty) const SizedBox(width: 10),
+                        Expanded(child: Text(countLine, style: Xr.bodyText)),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    _actions(g, joined, pending, uid),
+                    XrTabs(
+                      labels: const ['Threads', 'Members', 'About'],
+                      index: _tab.index,
+                      onSelect: (i) => setState(() => _tab = _GroupTab.values[i]),
+                    ),
+                  ],
           ),
-        ),
-        ExUnderlineTabs(
-          labels: const ['Threads', 'Members', 'About'],
-          index: _tab.index,
-          padding: const EdgeInsets.fromLTRB(Ex.gutter, 14, Ex.gutter, 0),
-          onSelect: (i) => setState(() => _tab = _GroupTab.values[i]),
         ),
       ],
     );
   }
 
-  /// The design's "Joined" / "Join group" toggle, wired to the screen's
-  /// existing join request and leave-confirmation flows.
-  Widget _membershipPill(FsGroup g, bool joined, bool pending) {
+  /// The mockup's two-pill row, carrying the group's real actions:
+  /// New thread + Joined (→ leave) for members, Join / Request to join for
+  /// others, and disabled states for pending requests and private groups.
+  Widget _actions(FsGroup g, bool joined, bool pending, String? uid) {
     if (joined) {
-      return _SmallPill(label: 'Joined', onTap: () => _leave(g));
+      return Row(
+        children: [
+          Expanded(
+            child: XrPill(label: 'New thread', icon: 'plus', block: true, onPressed: () => _openCreatePost(g.name)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: XrPill(label: 'Joined', icon: 'check', kind: XrPillKind.ghost, block: true, onPressed: () => _leave(g)),
+          ),
+        ],
+      );
     }
     if (pending) {
-      return const _SmallPill(label: 'Requested', onTap: null);
+      return const XrPill(label: 'Request pending', kind: XrPillKind.ghost, block: true);
     }
     if (g.isPrivateCommunity) {
-      return const _SmallPill(label: 'Private', onTap: null);
+      return const XrPill(label: 'Private', icon: 'lock', kind: XrPillKind.ghost, block: true);
     }
-    return _SmallPill(
-      label: 'Join group',
-      filled: true,
+    return XrPill(
+      label: g.status == 'Open' ? 'Join group' : 'Request to join',
+      block: true,
       busy: _busyJoin,
-      onTap: _busyJoin ? null : () => _join(g),
-    );
-  }
-
-  /// Group metadata (not a thread). Shown above thread cards on the Threads tab.
-  Widget _communityMetadataCard(FsGroup g) {
-    final about = (g.description ?? '').trim();
-    final aboutLines = _communityAboutExpanded ? null : 4;
-    final category = (g.category ?? '').trim();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(Ex.gutter, 16, Ex.gutter, 0),
-      child: ExGlassCard(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ExEyebrow(category.isNotEmpty ? 'Community · $category' : 'Community'),
-            const SizedBox(height: 8),
-            if (about.isNotEmpty) ...[
-              Text(
-                about,
-                maxLines: aboutLines,
-                overflow: aboutLines != null ? TextOverflow.ellipsis : null,
-                style: const TextStyle(
-                  fontFamily: Cosmic.fontFamily,
-                  fontSize: 13,
-                  height: 1.4,
-                  color: Colors.white,
-                ),
-              ),
-              if (about.length > 140 || about.split('\n').length > 3)
-                ExTextLink(
-                  label: _communityAboutExpanded ? 'Show less' : 'Show full about',
-                  center: false,
-                  onTap: () => setState(() => _communityAboutExpanded = !_communityAboutExpanded),
-                ),
-            ] else
-              const Text('No about text yet.', style: Ex.meta),
-          ],
-        ),
-      ),
+      onPressed: _busyJoin || uid == null ? null : () => _join(g),
     );
   }
 
   Widget _feedTab(FsGroup g, bool joined, bool pending) {
     if (pending) {
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(Ex.gutter, 24, Ex.gutter, 24),
-        children: const [
-          Text(
-            'Your request to join is pending admin approval.',
-            textAlign: TextAlign.center,
-            style: Ex.lede,
-          ),
-        ],
-      );
+      return const SliverToBoxAdapter(child: XrEmpty('Your request to join is pending admin approval.'));
     }
     if (!joined) {
       if (g.isPrivateCommunity) {
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(Ex.gutter, 16, Ex.gutter, 24),
-          children: const [
-            ExGlassCard(
-              padding: EdgeInsets.all(20),
-              child: Column(
-                children: [
-                  ExEyebrow('Private community'),
-                  SizedBox(height: 10),
-                  Text(
-                    'You cannot join on your own. A staff member must add you to this community.',
-                    textAlign: TextAlign.center,
-                    style: Ex.lede,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        );
-      }
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(Ex.gutter, 16, Ex.gutter, 24),
-        children: [
-          ExGlassCard(
-            padding: const EdgeInsets.all(20),
+        return const SliverToBoxAdapter(
+          child: XrPanel(
             child: Column(
               children: [
-                const Text('Join this group', style: Ex.cardTitle, textAlign: TextAlign.center),
-                const SizedBox(height: 8),
+                XrEyebrow('Private community', center: true),
+                SizedBox(height: 10),
                 Text(
-                  g.status == 'Open'
-                      ? 'Join to see posts and participate in discussions.'
-                      : 'This group is closed. You can request to join.',
+                  'You cannot join on your own. A staff member must add you to this community.',
                   textAlign: TextAlign.center,
-                  style: Ex.lede,
-                ),
-                const SizedBox(height: 16),
-                ExPill(
-                  label: 'Join Group',
-                  height: 40,
-                  busy: _busyJoin,
-                  onPressed: _busyJoin ? null : () => _join(g),
+                  style: Xr.bodyText,
                 ),
               ],
             ),
           ),
-        ],
+        );
+      }
+      return SliverToBoxAdapter(
+        child: XrPanel(
+          child: Column(
+            children: [
+              const Text('Join this group', textAlign: TextAlign.center, style: Xr.strongSmall),
+              const SizedBox(height: 8),
+              Text(
+                g.status == 'Open'
+                    ? 'Join to see posts and participate in discussions.'
+                    : 'This group is closed. You can request to join.',
+                textAlign: TextAlign.center,
+                style: Xr.bodyText,
+              ),
+              const SizedBox(height: 16),
+              XrPill(
+                label: g.status == 'Open' ? 'Join group' : 'Request to join',
+                busy: _busyJoin,
+                onPressed: _busyJoin ? null : () => _join(g),
+              ),
+            ],
+          ),
+        ),
       );
     }
 
-    return CustomScrollView(
-      controller: _scroll,
-      slivers: [
-        SliverToBoxAdapter(child: _communityMetadataCard(g)),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(Ex.gutter, 22, Ex.gutter, 12),
-            child: Row(
-              children: [
-                const Expanded(child: ExEyebrow('Threads', color: Ex.muted)),
-                _SmallPill(
-                  label: 'New',
-                  height: 30,
-                  selected: _sort == GroupThreadSort.newest,
-                  onTap: () => _onSort(GroupThreadSort.newest),
-                ),
-                const SizedBox(width: 6),
-                _SmallPill(
-                  label: 'Top',
-                  height: 30,
-                  selected: _sort == GroupThreadSort.top,
-                  onTap: () => _onSort(GroupThreadSort.top),
-                ),
-                const SizedBox(width: 6),
-                _SmallPill(
-                  label: 'Helpful',
-                  height: 30,
-                  selected: _sort == GroupThreadSort.helpful,
-                  onTap: () => _onSort(GroupThreadSort.helpful),
-                ),
-              ],
-            ),
+    return SliverList(
+      delegate: SliverChildListDelegate([
+        Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: XrTags(
+            children: [
+              XrTag('New', on: _sort == GroupThreadSort.newest, onTap: () => _onSort(GroupThreadSort.newest)),
+              XrTag('Top', on: _sort == GroupThreadSort.top, onTap: () => _onSort(GroupThreadSort.top)),
+              XrTag('Helpful', on: _sort == GroupThreadSort.helpful, onTap: () => _onSort(GroupThreadSort.helpful)),
+            ],
           ),
         ),
         if (_loading)
-          const SliverFillRemaining(
-            child: Center(child: CircularProgressIndicator(color: Ex.red)),
-          )
+          const XrLoading()
         else if (_threads.isEmpty)
-          const SliverFillRemaining(
-            child: Center(
-              child: Text('No threads yet. Tap + to start one.', style: Ex.meta),
+          const XrEmpty('No threads yet. Tap New thread to start one.')
+        else ...[
+          for (final t in _threads)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: FirestoreThreadTile(groupId: widget.groupId, thread: t, repo: _repo),
             ),
-          )
-        else
-          // FirestoreThreadTile pads itself 16px sideways; +4 = the 20px gutter.
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            sliver: SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, i) {
-                  if (i >= _threads.length) {
-                    return _loadingMore
-                        ? const Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Center(child: CircularProgressIndicator(color: Ex.red)),
-                          )
-                        : const SizedBox.shrink();
-                  }
-                  final t = _threads[i];
-                  return FirestoreThreadTile(
-                    groupId: widget.groupId,
-                    thread: t,
-                    repo: _repo,
-                  );
-                },
-                childCount: _threads.length + (_loadingMore ? 1 : 0),
-              ),
-            ),
-          ),
-        SliverToBoxAdapter(child: SizedBox(height: 100 + MediaQuery.paddingOf(context).bottom)),
-      ],
+          if (_loadingMore) const XrLoading(padding: EdgeInsets.all(16)),
+        ],
+      ]),
     );
   }
 
   Widget _membersTab(FsGroup g) {
     final ids = g.memberIds;
     final me = FirebaseAuth.instance.currentUser?.uid;
-    return ListView.builder(
-      padding: EdgeInsets.fromLTRB(Ex.gutter, 16, Ex.gutter, 30 + MediaQuery.paddingOf(context).bottom),
-      itemCount: ids.isEmpty ? 1 : ids.length + 1,
-      itemBuilder: (context, i) {
-        if (ids.isEmpty) {
-          return const Text('No members yet.', style: Ex.meta);
-        }
-        if (i == 0) {
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: ExEyebrow('Members (${ids.length})', color: Ex.muted),
-          );
-        }
-        final memberUid = ids[i - 1];
-        return InkWell(
-          onTap: () => showUserProfileModal(context, userId: memberUid),
-          child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: _rowRule)),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  alignment: Alignment.center,
-                  decoration: const BoxDecoration(color: Ex.red, shape: BoxShape.circle),
-                  child: Text(
-                    memberUid.length >= 2 ? memberUid.substring(0, 2).toUpperCase() : '?',
-                    style: const TextStyle(
-                      fontFamily: Cosmic.fontFamily,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
-                  ),
+    if (ids.isEmpty) {
+      return const SliverToBoxAdapter(child: XrEmpty('No members yet.'));
+    }
+    return SliverList(
+      delegate: SliverChildBuilderDelegate(
+        (context, i) {
+          final memberUid = ids[i];
+          final isMe = memberUid == me;
+          return FutureBuilder<Map<String, dynamic>?>(
+            future: _memberDoc(memberUid),
+            builder: (context, snap) {
+              final d = snap.data;
+              final name = d == null ? 'Member' : profileDisplayName(d);
+              return XrListRow(
+                last: i == ids.length - 1,
+                onTap: () => showUserProfileModal(context, userId: memberUid),
+                leading: XrAvatar(
+                  photoUrl: d == null ? null : profileString(d['photo_url']),
+                  name: name,
+                  seed: memberUid,
+                  size: XrAvatarSize.sm,
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: FutureBuilder<String>(
-                    future: _users.getDisplayNameForUser(memberUid),
-                    builder: (context, snap) {
-                      final name = snap.data ?? 'Member';
-                      return Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: Ex.cardTitle);
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                _SmallPill(
-                  label: 'Message',
-                  onTap: memberUid == me
-                      ? null
-                      : () {
+                title: isMe ? '$name (you)' : name,
+                trailing: isMe
+                    ? null
+                    : XrPill(
+                        label: 'Message',
+                        icon: 'msg',
+                        kind: XrPillKind.ghost,
+                        small: true,
+                        onPressed: () {
                           unawaited(
                             ExpansionAnalytics.log(
                               'group_member_message_clicked',
@@ -767,14 +703,13 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
                           );
                           context.push('/messages/direct/$memberUid');
                         },
-                ),
-                const SizedBox(width: 4),
-                const Icon(Icons.chevron_right, color: Ex.muted, size: 20),
-              ],
-            ),
-          ),
-        );
-      },
+                      ),
+              );
+            },
+          );
+        },
+        childCount: ids.length,
+      ),
     );
   }
 
@@ -782,315 +717,83 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
     final desc = g.description ?? 'No description yet.';
     final rules = g.rulesText ??
         'Be respectful, stay on topic, and support fellow members. Staff may remove content that violates community standards.';
-    return ListView(
-      padding: EdgeInsets.fromLTRB(Ex.gutter, 16, Ex.gutter, 30 + MediaQuery.paddingOf(context).bottom),
-      children: [
-        ExGlassCard(
-          padding: const EdgeInsets.all(16),
+    final category = (g.category ?? '').trim();
+    return SliverList(
+      delegate: SliverChildListDelegate([
+        XrPanel(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const ExEyebrow('About'),
+              const XrEyebrow('About'),
               const SizedBox(height: 10),
-              Text(desc, style: _bodyText),
-              const SizedBox(height: 12),
-              _kv('Category', g.category ?? '—'),
-              _kv('Status', g.status),
+              Text(desc, style: Xr.bodyText),
+              const XrHair(margin: EdgeInsets.only(top: 14, bottom: 4)),
+              XrKeyValue(k: 'Category', v: category.isEmpty ? '—' : category),
+              XrKeyValue(k: 'Status', v: g.status),
             ],
           ),
         ),
-        const SizedBox(height: 18),
-        ExGlassCard(
-          padding: const EdgeInsets.all(16),
+        const SizedBox(height: 12),
+        XrPanel(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const ExEyebrow('Group rules'),
+              const XrEyebrow('Group rules'),
               const SizedBox(height: 10),
-              Text(rules, style: _bodyText),
+              Text(rules, style: Xr.bodyText),
             ],
           ),
         ),
         if (joined) ...[
           const SizedBox(height: 18),
-          ExPill(
-            label: 'Leave Group',
-            kind: ExPillKind.outline,
-            onPressed: () => _leave(g),
-          ),
+          XrPill(label: 'Leave group', kind: XrPillKind.outline, block: true, onPressed: () => _leave(g)),
         ],
-      ],
-    );
-  }
-
-  static const TextStyle _bodyText = TextStyle(
-    fontFamily: Cosmic.fontFamily,
-    fontSize: 13,
-    height: 1.5,
-    color: Ex.muted,
-  );
-
-  Widget _kv(String k, String v) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(width: 88, child: Text(k, style: Ex.meta)),
-          Expanded(
-            child: Text(
-              v,
-              style: const TextStyle(fontFamily: Cosmic.fontFamily, fontSize: 13, color: Colors.white),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _createPostSheet(String groupName) {
-    return Positioned.fill(
-      child: GestureDetector(
-        onTap: () => setState(() => _showCreatePost = false),
-        child: Container(
-          color: Colors.black54,
-          alignment: Alignment.bottomCenter,
-          child: GestureDetector(
-            onTap: () {},
-            child: Material(
-              color: const Color(0xF2000000),
-              shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(top: Radius.circular(Ex.radius)),
-                side: BorderSide(color: Ex.rule),
-              ),
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(Ex.gutter, 12, Ex.gutter, 20),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          const Expanded(
-                            child: Text(
-                              'New thread',
-                              style: TextStyle(
-                                fontFamily: Cosmic.fontFamily,
-                                fontSize: 23,
-                                height: 1.15,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 0.23,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Close',
-                            icon: const Icon(Icons.close, color: Colors.white),
-                            onPressed: () => setState(() => _showCreatePost = false),
-                          ),
-                        ],
-                      ),
-                      ExEyebrow('Posting to $groupName', color: Ex.muted),
-                      const SizedBox(height: 18),
-                      _UnderlineInput(
-                        controller: _newTitle,
-                        label: 'Title',
-                        hint: 'Title (optional)',
-                      ),
-                      const SizedBox(height: 18),
-                      _UnderlineInput(
-                        controller: _newBody,
-                        label: 'Post',
-                        hint: 'What do you want to share?',
-                        maxLines: 6,
-                        onChanged: (_) => setState(() {}),
-                      ),
-                      const SizedBox(height: 22),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ExPill(
-                              label: 'Cancel',
-                              kind: ExPillKind.outline,
-                              onPressed: () => setState(() => _showCreatePost = false),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: ExPill(
-                              label: 'Publish',
-                              onPressed: _newBody.text.trim().isEmpty ? null : _submitPost,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+      ]),
     );
   }
 }
 
-/// `rgba(255,255,255,.12)` — list-row divider.
-const Color _rowRule = Color(0x1FFFFFFF);
+/// `.avs` of the first few members, from their real `users/{uid}` docs.
+class _MemberAvatars extends StatefulWidget {
+  const _MemberAvatars({required this.ids, required this.lookup});
 
-/// 40px black circle over the cover (back / edit).
-class _CircleIconButton extends StatelessWidget {
-  const _CircleIconButton({
-    required this.icon,
-    required this.onTap,
-    required this.tooltip,
-    this.iconSize = 24,
-  });
-
-  final IconData icon;
-  final VoidCallback onTap;
-  final String tooltip;
-  final double iconSize;
+  final List<String> ids;
+  final Future<Map<String, dynamic>?> Function(String uid) lookup;
 
   @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: Colors.black,
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: SizedBox(
-            width: 40,
-            height: 40,
-            child: Icon(icon, size: iconSize, color: Colors.white),
-          ),
-        ),
-      ),
-    );
-  }
+  State<_MemberAvatars> createState() => _MemberAvatarsState();
 }
 
-/// The design's 36px inline pill (12/500, .08em, uppercase, 0 14px):
-/// outlined `#4a4a4a` by default, white-filled when [filled] or [selected].
-class _SmallPill extends StatelessWidget {
-  const _SmallPill({
-    required this.label,
-    required this.onTap,
-    this.filled = false,
-    this.selected = false,
-    this.busy = false,
-    this.height = 36,
-  });
+class _MemberAvatarsState extends State<_MemberAvatars> {
+  late Future<List<Map<String, dynamic>?>> _docs = _fetch();
 
-  final String label;
-  final VoidCallback? onTap;
-  final bool filled;
-  final bool selected;
-  final bool busy;
-  final double height;
+  Future<List<Map<String, dynamic>?>> _fetch() => Future.wait(widget.ids.map(widget.lookup));
+
+  @override
+  void didUpdateWidget(covariant _MemberAvatars old) {
+    super.didUpdateWidget(old);
+    if (old.ids.join(',') != widget.ids.join(',')) _docs = _fetch();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final solid = filled || selected;
-    final fg = solid ? Colors.black : Colors.white;
-    return Opacity(
-      opacity: onTap == null && !busy && !selected ? 0.45 : 1,
-      child: SizedBox(
-        height: height,
-        child: Material(
-          color: solid ? Colors.white : Colors.transparent,
-          shape: StadiumBorder(
-            side: BorderSide(color: solid ? Colors.white : const Color(0xFF4A4A4A)),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: height < 36 ? 10 : 14),
-              child: Center(
-                widthFactor: 1,
-                child: busy
-                    ? SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: fg),
-                      )
-                    : Text(label.toUpperCase(), style: Ex.pill.copyWith(color: fg)),
+    final ids = widget.ids;
+    if (ids.isEmpty) return const SizedBox.shrink();
+    return FutureBuilder<List<Map<String, dynamic>?>>(
+      future: _docs,
+      builder: (context, snap) {
+        final docs = snap.data?.length == ids.length ? snap.data : null;
+        return XrAvatarStack(
+          avatars: [
+            for (var i = 0; i < ids.length; i++)
+              (
+                docs?[i] == null ? null : profileString(docs![i]!['photo_url']),
+                docs?[i] == null ? 'Member' : profileDisplayName(docs![i]!),
+                ids[i],
               ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Label-over-underline input (ExUnderlineField's look) that also takes
-/// `maxLines` and a live `onChanged`, which the post sheet needs.
-class _UnderlineInput extends StatelessWidget {
-  const _UnderlineInput({
-    required this.controller,
-    required this.label,
-    required this.hint,
-    this.maxLines = 1,
-    this.onChanged,
-  });
-
-  final TextEditingController controller;
-  final String label;
-  final String hint;
-  final int maxLines;
-  final ValueChanged<String>? onChanged;
-
-  static const _line = UnderlineInputBorder(
-    borderSide: BorderSide(color: Ex.hairline, width: 1.5),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(label.toUpperCase(), style: Ex.eyebrow.copyWith(color: Ex.muted)),
-        const SizedBox(height: 6),
-        TextField(
-          controller: controller,
-          maxLines: maxLines,
-          minLines: 1,
-          onChanged: onChanged,
-          cursorColor: Ex.gold,
-          style: const TextStyle(
-            fontFamily: Cosmic.fontFamily,
-            fontSize: 16,
-            fontWeight: FontWeight.w500,
-            color: Colors.white,
-          ),
-          decoration: InputDecoration(
-            hintText: hint,
-            hintStyle: const TextStyle(
-              fontFamily: Cosmic.fontFamily,
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-              color: Color(0x59FFFFFF),
-            ),
-            filled: false,
-            isDense: true,
-            contentPadding: const EdgeInsets.symmetric(vertical: 12),
-            border: _line,
-            enabledBorder: _line,
-            focusedBorder: const UnderlineInputBorder(
-              borderSide: BorderSide(color: Colors.white, width: 1.5),
-            ),
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 }

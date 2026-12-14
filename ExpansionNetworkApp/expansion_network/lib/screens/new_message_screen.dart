@@ -7,10 +7,8 @@ import 'package:go_router/go_router.dart';
 import '../analytics/expansion_analytics.dart';
 import '../models/network_member_hit.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/app_theme.dart';
-import '../theme/cosmic_content.dart';
-import '../widgets/page_header.dart';
-import '../widgets/poster_profile_avatar.dart';
+import '../theme/expansion_redesign.dart';
+import '../widgets/user_profile_modal.dart';
 
 /// Start a new direct conversation by searching for a person.
 ///
@@ -113,50 +111,46 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
+    return XrPage(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PageHeader(
+            XrBackBar(
               title: 'New message',
-              subtitle: 'Search for anyone in the network and start a conversation.',
-              leading: context.canPop()
-                  ? IconButton(
-                      icon: const Icon(Icons.arrow_back),
-                      onPressed: () => context.pop(),
-                    )
-                  : null,
+              onBack: context.canPop() ? () => context.pop() : () => context.go('/commons/messages'),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Cosmic.gutter, 0, Cosmic.gutter, 12),
-              child: TextField(
-                controller: _controller,
-                focusNode: _focus,
-                onChanged: _onChanged,
-                onSubmitted: _search,
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  hintText: 'Search by first or last name',
-                  filled: true,
-                  fillColor: AppColors.card,
-                  prefixIcon: const Icon(Icons.search, color: AppColors.mutedForeground),
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : IconButton(
-                          icon: const Icon(Icons.close_rounded, color: AppColors.mutedForeground),
-                          onPressed: () {
-                            _controller.clear();
-                            _onChanged('');
-                          },
-                        ),
-                  border: _border(AppColors.border),
-                  enabledBorder: _border(AppColors.border),
-                  focusedBorder: _border(AppColors.primary),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            const Padding(
+              padding: EdgeInsets.only(bottom: 14),
+              child: Text('Search for anyone in the network and start a conversation.', style: Xr.bodyText),
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: XrSearchField(
+                    controller: _controller,
+                    focusNode: _focus,
+                    hint: 'Search by first or last name',
+                    onChanged: _onChanged,
+                    onSubmitted: _search,
+                  ),
                 ),
-              ),
+                if (_query.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  XrIconButton(
+                    icon: 'x',
+                    tooltip: 'Clear',
+                    round: true,
+                    onTap: () {
+                      _controller.clear();
+                      _onChanged('');
+                    },
+                  ),
+                ],
+              ],
             ),
+            const SizedBox(height: 6),
             Expanded(child: _results()),
           ],
         ),
@@ -164,116 +158,40 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
     );
   }
 
-  static OutlineInputBorder _border(Color color) {
-    return OutlineInputBorder(
-      borderRadius: Cosmic.chipRadius,
-      borderSide: BorderSide(color: color),
-    );
-  }
-
   Widget _results() {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator(color: AppColors.primary));
-    }
+    if (_loading) return const Align(alignment: Alignment.topCenter, child: XrLoading());
     if (_query.length < 2) {
-      return _hint(
-        Icons.person_search_rounded,
-        'Find someone to message',
-        'Type at least 2 characters of their first or last name.',
+      return ListView(
+        padding: EdgeInsets.zero,
+        children: const [XrEmpty('Find someone to message — type at least 2 characters of their first or last name.')],
       );
     }
     if (_hits.isEmpty) {
-      return _hint(
-        Icons.search_off_rounded,
-        'No members match that search',
-        'Check the spelling, or try just their first name.',
+      return ListView(
+        padding: EdgeInsets.zero,
+        children: const [XrEmpty('No members match that search. Check the spelling, or try just their first name.')],
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(Cosmic.gutter, 0, Cosmic.gutter, 32),
+      padding: const EdgeInsets.only(bottom: 40),
       itemCount: _hits.length,
       itemBuilder: (context, i) {
         final hit = _hits[i];
         final detail = [hit.profession, hit.locationLine]
             .where((s) => s != null && s.trim().isNotEmpty)
             .join(' · ');
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Material(
-            color: AppColors.glassFill,
-            borderRadius: Cosmic.chipRadius,
-            child: InkWell(
-              onTap: () => _openChat(hit),
-              borderRadius: Cosmic.chipRadius,
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  borderRadius: Cosmic.chipRadius,
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: Row(
-                  children: [
-                    PosterProfileAvatar(
-                      userId: hit.uid,
-                      displayNameHint: hit.displayName,
-                      radius: 22,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            hit.displayName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
-                          ),
-                          if (detail.isNotEmpty) ...[
-                            const SizedBox(height: 3),
-                            Text(
-                              detail,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: 12.5, color: AppColors.mutedForeground),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Icon(Icons.chat_bubble_outline_rounded,
-                        size: 20, color: AppColors.mutedForeground),
-                  ],
-                ),
-              ),
-            ),
+        return XrListRow(
+          onTap: () => _openChat(hit),
+          last: i == _hits.length - 1,
+          leading: GestureDetector(
+            onTap: () => showUserProfileModal(context, userId: hit.uid),
+            child: XrAvatar(name: hit.displayName, seed: hit.uid),
           ),
+          title: hit.displayName,
+          subtitle: detail,
+          trailing: const XrIcon('msg', size: 18, color: Xr.muted),
         );
       },
-    );
-  }
-
-  Widget _hint(IconData icon, String title, String body) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 40, color: AppColors.mutedForeground),
-            const SizedBox(height: 14),
-            Text(title,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 6),
-            Text(body,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: AppColors.mutedForeground, height: 1.4)),
-          ],
-        ),
-      ),
     );
   }
 }

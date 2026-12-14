@@ -5,10 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../analytics/expansion_analytics.dart';
-import '../data/explore_posting_industries.dart';
 import '../services/explore_listings_repository.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/app_theme.dart';
+import '../theme/expansion_redesign.dart';
 import '../widgets/explore_curriculum_skills_multiselect.dart';
 
 class SkillCreateScreen extends StatefulWidget {
@@ -146,7 +145,7 @@ class _SkillCreateScreenState extends State<SkillCreateScreen> {
         );
         if (!mounted) return;
         context.pop();
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Skill listing posted.')));
+        showXrToast(context, 'Skill listing posted.');
       }
     } catch (e) {
       unawaited(
@@ -164,124 +163,64 @@ class _SkillCreateScreenState extends State<SkillCreateScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Column(
-        children: [
-          Material(
-            color: Color(0xE6000000),
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                child: Row(
-                  children: [
-                    IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => context.pop()),
-                    Text(
-                      'Offer a skill',
-                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w500),
-                    ),
-                  ],
-                ),
-              ),
+    return XrPage(
+      child: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40),
+          children: [
+            XrBackBar(title: 'Offer a skill', backIcon: 'x', onBack: () => context.pop()),
+            Text('Let’s create your skill listing', style: Xr.headline.copyWith(fontSize: 24)),
+            const SizedBox(height: 6),
+            const Text('* Required.', style: Xr.captionPlain),
+            const XrLabel('Headline *'),
+            XrInput(
+              controller: _title,
+              hint: 'e.g. Pitch deck design, SQL tutoring',
+              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
             ),
-          ),
-          const Divider(height: 1, color: AppColors.border),
-          Expanded(
-            child: Form(
-              key: _formKey,
-              child: ListView(
-                padding: const EdgeInsets.all(24),
-                children: [
-                  TextFormField(
-                    controller: _title,
-                    decoration: const InputDecoration(
-                      labelText: 'Headline',
-                      hintText: 'e.g. Pitch deck design, SQL tutoring',
-                    ),
-                    validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                  ),
-                  const SizedBox(height: 20),
-                  ExploreCurriculumSkillsMultiselect(
-                    sectionTitle: 'Skills offering',
-                    sectionHint:
-                        'Expand a category and check every skill you are offering — same curriculum list as onboarding. You can pick more than one.',
-                    selectedSkills: _skillsOffering,
-                    expandedCategoryTitle: _expandedOfferingCategory,
-                    onCategoryHeaderTap: _toggleOfferingCategory,
-                    onSkillToggle: _toggleOfferingSkill,
-                    maxSkills: ExploreListingsRepository.maxSkillsPerListing,
-                  ),
-                  const SizedBox(height: 20),
-                  DropdownButtonFormField<String>(
-                    key: ValueKey(_industry ?? ''),
-                    initialValue: _industry,
-                    // Without this the field takes the widest industry's
-                    // intrinsic width, so a long one ("Childcare & Family
-                    // Services") cannot ellipsize and overflows the row.
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Industry'),
-                    items: [
-                      for (final i in kExplorePostingIndustries)
-                        DropdownMenuItem(value: i, child: Text(i, overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (v) => setState(() => _industry = v),
-                    validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                  ),
-                  const SizedBox(height: 16),
-                  const Text('Location', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
-                  const SizedBox(height: 8),
-                  SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment<bool>(value: false, label: Text('Remote'), icon: Icon(Icons.wifi_tethering, size: 18)),
-                      ButtonSegment<bool>(value: true, label: Text('In person'), icon: Icon(Icons.place_outlined, size: 18)),
-                    ],
-                    selected: {_inPerson},
-                    onSelectionChanged: _onLocationModeChanged,
-                  ),
-                  const SizedBox(height: 12),
-                  if (_inPerson)
-                    TextFormField(
-                      controller: _location,
-                      decoration: const InputDecoration(
-                        labelText: 'Location',
-                        hintText: 'Prefilled from your city & state — edit if needed',
-                      ),
-                      validator: (v) => (_inPerson && (v == null || v.trim().isEmpty)) ? 'Required for in person' : null,
-                    )
-                  else
-                    const Text(
-                      'This listing will show as Remote.',
-                      style: TextStyle(fontSize: 13, color: AppColors.mutedForeground),
-                    ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: _summary,
-                    decoration: const InputDecoration(
-                      labelText: 'Summary',
-                      hintText: 'What you offer, availability, etc.',
-                    ),
-                    maxLines: 5,
-                  ),
-                  const SizedBox(height: 24),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      minimumSize: const Size.fromHeight(48),
-                    ),
-                    onPressed: _busy ? null : _submit,
-                    child: _busy
-                        ? const SizedBox(
-                            height: 22,
-                            width: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.onPrimary),
-                          )
-                        : const Text('Publish'),
-                  ),
-                ],
-              ),
+            ExploreCurriculumSkillsMultiselect(
+              sectionTitle: 'Skills you offer *',
+              sectionHint:
+                  'Expand a category and check every skill you are offering — same curriculum list as onboarding. You can pick more than one.',
+              selectedSkills: _skillsOffering,
+              expandedCategoryTitle: _expandedOfferingCategory,
+              onCategoryHeaderTap: _toggleOfferingCategory,
+              onSkillToggle: _toggleOfferingSkill,
+              maxSkills: ExploreListingsRepository.maxSkillsPerListing,
             ),
-          ),
-        ],
+            const XrLabel('Industry *'),
+            ExplorePostingIndustryField(
+              value: _industry,
+              onChanged: (v) => setState(() => _industry = v),
+            ),
+            const XrLabel('Workplace *'),
+            XrSegments(
+              labels: const ['Remote', 'In person'],
+              index: _inPerson ? 1 : 0,
+              onSelect: (i) => _onLocationModeChanged({i == 1}),
+            ),
+            const SizedBox(height: 10),
+            if (_inPerson)
+              XrInput(
+                controller: _location,
+                hint: 'Prefilled from your city & state — edit if needed',
+                textCapitalization: TextCapitalization.words,
+                validator: (v) => (_inPerson && (v == null || v.trim().isEmpty)) ? 'Required for in person' : null,
+              )
+            else
+              const Text('This listing will show as Remote.', style: Xr.captionPlain),
+            const XrLabel('Summary'),
+            XrTextArea(controller: _summary, hint: 'What you offer, availability, etc.', minLines: 4, maxLines: 5),
+            const SizedBox(height: 26),
+            XrPill(
+              label: 'Post skill',
+              block: true,
+              busy: _busy,
+              onPressed: _busy ? null : _submit,
+            ),
+          ],
+        ),
       ),
     );
   }

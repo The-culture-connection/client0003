@@ -33,6 +33,18 @@ class FeedPostsRepository {
         );
   }
 
+  /// The member's most recent post (profile "Recent" chip). Filters on
+  /// author only and sorts on the client, so no composite index is needed.
+  Stream<FeedPost?> watchLatestPostByAuthor(String uid) {
+    return _posts.where('author_id', isEqualTo: uid).limit(50).snapshots().map((snap) {
+      final posts = snap.docs.map((d) => FeedPost.fromDoc(d.id, d.data())).toList();
+      if (posts.isEmpty) return null;
+      final epoch = DateTime.fromMillisecondsSinceEpoch(0);
+      posts.sort((a, b) => (b.createdAt ?? epoch).compareTo(a.createdAt ?? epoch));
+      return posts.first;
+    });
+  }
+
   Future<FeedPost?> getPost(String postId) async {
     final doc = await _posts.doc(postId).get();
     if (!doc.exists) return null;

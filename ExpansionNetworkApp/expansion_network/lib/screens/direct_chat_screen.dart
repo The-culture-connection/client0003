@@ -3,17 +3,21 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:go_router/go_router.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
 import '../analytics/expansion_analytics.dart';
 import '../models/dm_message.dart';
+import '../profile/profile_utils.dart';
 import '../services/dm_repository.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/cosmic.dart';
-import '../theme/expansion_board.dart';
+import '../widgets/expansion_back.dart';
+import '../theme/expansion_redesign.dart';
 import '../widgets/messaging_attachment_preview.dart';
 import '../widgets/user_profile_modal.dart';
 
+/// 1:1 chat — Expansion redesign mockup `VIEWS.chat` + the long-press
+/// `menu()`.
 class DirectChatScreen extends StatefulWidget {
   const DirectChatScreen({
     super.key,
@@ -34,6 +38,8 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
   /// Long-press reaction palette. Five is plenty.
   static const List<String> _reactionEmojis = ['❤️', '👍', '😂', '🔥', '🙏'];
 
+  static const _attachable = ['job', 'skill', 'event'];
+
   final _controller = TextEditingController();
   final _dm = DmRepository();
   final _users = UserProfileRepository();
@@ -41,10 +47,10 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
   String? _pendingAttachId;
   bool _sending = false;
   bool _messagesStreamErrorLogged = false;
-  /// Firestore-backed display name for initials when Auth has no display name / photo.
-  String? _cachedMeDisplayHint;
-  /// Partner's display name for incoming message avatars ([_PersonDisc] initials).
-  String? _cachedPartnerDisplayHint;
+
+  /// Partner's name / photo from `users/{uid}` for the header avatar.
+  String _partnerName = 'Member';
+  String? _partnerPhoto;
 
   @override
   void initState() {
@@ -54,24 +60,15 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     // Opening the thread counts as reading it — clears the Mortarverse
     // "conversation waiting" badge for this thread.
     unawaited(_dm.markThreadRead(partnerUid: widget.userId));
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid != null) {
-      unawaited(
-        _users.getDisplayNameForUser(uid).then((name) {
-          if (!mounted) return;
-          final t = name.trim();
-          if (t.isNotEmpty && t != 'Member') {
-            setState(() => _cachedMeDisplayHint = t);
-          }
-        }),
-      );
-    }
     unawaited(
-      _users.getDisplayNameForUser(widget.userId).then((name) {
-        if (!mounted) return;
-        final t = name.trim();
-        setState(() => _cachedPartnerDisplayHint = t.isNotEmpty ? t : 'Member');
-      }),
+      _users.getUserDoc(widget.userId).then((d) {
+        if (!mounted || d == null) return;
+        final name = profileDisplayName(d).trim();
+        setState(() {
+          _partnerName = name.isNotEmpty ? name : 'Member';
+          _partnerPhoto = profileString(d['photo_url']);
+        });
+      }).catchError((Object _) {}),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(
@@ -91,20 +88,6 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     unawaited(_dm.markThreadRead(partnerUid: widget.userId));
     _controller.dispose();
     super.dispose();
-  }
-
-  /// Text used to derive initials on [_PersonDisc] when the signed-in user has no photo.
-  String _displayHintForSignedInUser() {
-    final u = FirebaseAuth.instance.currentUser;
-    if (u == null) return 'Member';
-    final dn = u.displayName?.trim();
-    if (dn != null && dn.isNotEmpty) return dn;
-    final em = u.email?.trim();
-    if (em != null && em.isNotEmpty) {
-      final local = em.split('@').first.trim();
-      if (local.isNotEmpty) return local;
-    }
-    return 'Member';
   }
 
   Future<void> _send() async {
@@ -204,440 +187,267 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     }
   }
 
-  void _showReactionPicker(String threadId, DmMessage m, String me) {
-    final current = m.reactions[me];
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.black,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(Ex.radius)),
-        side: BorderSide(color: Ex.rule),
+  /// Long-press `.menu`: the five reactions (picking your current one again
+  /// removes it) and Copy.
+  void _showMessageMenu(String threadId, DmMessage m) {
+    unawaited(
+      showXrMenu(
+        context,
+        emojis: _reactionEmojis,
+        onEmoji: (emoji) => unawaited(_toggleReaction(threadId, m, emoji)),
+        items: [
+          XrMenuItem(
+            icon: 'copy',
+            label: 'Copy',
+            onTap: () async {
+              await Clipboard.setData(ClipboardData(text: m.text));
+              if (mounted) showXrToast(context, 'Copied');
+            },
+          ),
+        ],
       ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 22),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              for (final emoji in _reactionEmojis)
-                InkResponse(
-                  radius: 32,
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    unawaited(_toggleReaction(threadId, m, emoji));
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: emoji == current ? Ex.red.withValues(alpha: 0.25) : Colors.transparent,
-                      border: Border.all(
-                        color: emoji == current ? Ex.red : Colors.transparent,
-                      ),
+    );
+  }
+
+  /// `.rx` text: each distinct emoji, with a count when more than one person
+  /// picked it.
+  static String? _reactionLabel(DmMessage m) {
+    if (m.reactions.isEmpty) return null;
+    final counts = <String, int>{};
+    for (final emoji in m.reactions.values) {
+      counts[emoji] = (counts[emoji] ?? 0) + 1;
+    }
+    return counts.entries.map((e) => e.value > 1 ? '${e.key} ${e.value}' : e.key).join(' ');
+  }
+
+  /// `.sysmsg` time label: `Today 4:12 PM`, `Yesterday 9:03 AM`,
+  /// `Mon 4:12 PM`, `Dec 9, 4:12 PM`, `Dec 9, 2025`.
+  static String _sysTime(DateTime d) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(d.year, d.month, d.day);
+    final diffDays = today.difference(day).inDays;
+    final t = DateFormat('h:mm a').format(d);
+    if (diffDays == 0) return 'Today $t';
+    if (diffDays == 1) return 'Yesterday $t';
+    if (diffDays < 7 && diffDays > 0) return '${DateFormat('EEE').format(d)} $t';
+    if (d.year == now.year) return '${DateFormat('MMM d').format(d)}, $t';
+    return DateFormat('MMM d, y').format(d);
+  }
+
+  /// A separator goes above the first message and wherever the day changes
+  /// or an hour has passed since the previous message.
+  static bool _needsSeparator(DmMessage? prev, DmMessage m) {
+    final at = m.createdAt;
+    if (at == null) return false;
+    final before = prev?.createdAt;
+    if (before == null) return prev == null;
+    return at.year != before.year ||
+        at.month != before.month ||
+        at.day != before.day ||
+        at.difference(before).inMinutes >= 60;
+  }
+
+  void _back() {
+    // A push notification or match flow can land here with no stack to pop
+    // ("stuck in the direct messenger") — fall back to the messages inbox.
+    backToExpansion(context);
+  }
+
+  Widget _header() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 0),
+      child: XrBackBar(
+        onBack: _back,
+        titleWidget: Center(
+          child: Semantics(
+            button: true,
+            label: 'View $_partnerName\'s profile',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => showUserProfileModal(context, userId: widget.userId),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  XrAvatar(photoUrl: _partnerPhoto, name: _partnerName, seed: widget.userId, size: XrAvatarSize.sm),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Text(
+                      _partnerName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontFamily: Xr.font, fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white),
                     ),
-                    child: Text(emoji, style: const TextStyle(fontSize: 28)),
                   ),
-                ),
-            ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
     );
   }
 
-  /// Small chips under a bubble: one per distinct emoji with its count. Your
-  /// own reaction is outlined — tap it to remove (tapping another emoji's chip
-  /// switches your reaction to it).
-  Widget _reactionChips(String threadId, DmMessage m, String me, {required bool mine}) {
-    final counts = <String, int>{};
-    for (final emoji in m.reactions.values) {
-      counts[emoji] = (counts[emoji] ?? 0) + 1;
-    }
-    final myEmoji = m.reactions[me];
-    return Padding(
-      padding: const EdgeInsets.only(top: 4),
-      child: Wrap(
-        alignment: mine ? WrapAlignment.end : WrapAlignment.start,
-        spacing: 4,
-        runSpacing: 4,
+  Widget _pendingAttachment() {
+    return Container(
+      color: const Color(0xE6000000),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final entry in counts.entries)
-            GestureDetector(
-              onTap: () => unawaited(_toggleReaction(threadId, m, entry.key)),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: Ex.slot,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: entry.key == myEmoji ? Ex.red : Ex.hairline,
-                  ),
-                ),
-                child: Text(
-                  entry.value > 1 ? '${entry.key} ${entry.value}' : entry.key,
-                  style: const TextStyle(fontSize: 12, color: Colors.white),
-                ),
+          Row(
+            children: [
+              const Expanded(
+                child: Text('This message will include the card below.', style: Xr.captionPlain),
               ),
-            ),
+              XrPill(
+                label: 'Remove',
+                kind: XrPillKind.ghost,
+                small: true,
+                onPressed: () => setState(() {
+                  _pendingAttachType = null;
+                  _pendingAttachId = null;
+                }),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          MessagingAttachmentPreview(
+            attachmentType: _pendingAttachType!,
+            attachmentId: _pendingAttachId!,
+            compact: true,
+          ),
         ],
       ),
     );
   }
 
-  /// Bubble time stamp in the design's short form (`12m`, `1h`, `Mon`, `Dec 9`).
-  static String _shortTime(DateTime d) {
-    final diff = DateTime.now().difference(d);
-    if (diff.inMinutes < 1) return 'now';
-    if (diff.inHours < 1) return '${diff.inMinutes}m';
-    if (diff.inDays < 1) return '${diff.inHours}h';
-    if (diff.inDays < 7) {
-      const w = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-      return w[d.weekday - 1];
-    }
-    const mo = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return '${mo[d.month - 1]} ${d.day}';
+  Widget _messageItem(String threadId, DmMessage m, bool mine) {
+    final hasAttachment =
+        m.attachmentType != null && m.attachmentId != null && _attachable.contains(m.attachmentType);
+    return Align(
+      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+      child: Column(
+        crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: [
+          if (hasAttachment)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .76),
+                child: MessagingAttachmentPreview(
+                  attachmentType: m.attachmentType!,
+                  attachmentId: m.attachmentId!,
+                  compact: true,
+                ),
+              ),
+            ),
+          GestureDetector(
+            onLongPress: () => _showMessageMenu(threadId, m),
+            child: XrBubble(mine: mine, reaction: _reactionLabel(m), child: Text(m.text)),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final me = FirebaseAuth.instance.currentUser?.uid;
     if (me == null) {
-      return const Scaffold(
-        backgroundColor: Colors.transparent,
-        body: Center(child: Text('Sign in to chat.', style: Ex.lede)),
+      return XrPage(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40),
+          child: Column(
+            children: [
+              XrBackBar(onBack: _back),
+              const XrEmpty('Sign in to chat.'),
+            ],
+          ),
+        ),
       );
     }
     final threadId = dmThreadIdForUsers(me, widget.userId);
+    final firstName = _partnerName.trim().split(RegExp(r'\s+')).first;
+    final showPending =
+        _pendingAttachType != null && _pendingAttachId != null && _attachable.contains(_pendingAttachType);
 
-    // Claude Design "Current app style" › AppDirectChat.dc.html.
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: Stack(
+    return XrPage(
+      child: Column(
         children: [
-          const ExRedPlanet(),
-          Column(
-            children: [
-              // Header: back chevron, 36px disc, 15/700 name + 11px meta,
-              // over a 1px `.2` rule.
-              Container(
-                decoration: const BoxDecoration(
-                  border: Border(bottom: BorderSide(color: Ex.rule)),
-                ),
-                child: SafeArea(
-                  bottom: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 8, 14, 12),
-                    child: Row(
-                      children: [
-                        ExBackButton(
-                          // A push notification or match flow can land here with no
-                          // stack to pop ("stuck in the direct messenger") — fall
-                          // back to the messages inbox.
-                          onTap: () => context.canPop()
-                              ? context.pop()
-                              : context.go('/commons/messages'),
-                        ),
-                        const SizedBox(width: 6),
-                        FutureBuilder<String>(
-                          future: _users.getDisplayNameForUser(widget.userId),
-                          builder: (context, snap) {
-                            final name = snap.data ?? 'Member';
-                            return Expanded(
-                              child: Row(
-                                children: [
-                                  _PersonDisc(
-                                    userId: widget.userId,
-                                    size: 36,
-                                    displayNameHint: name,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontFamily: Cosmic.fontFamily,
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w700,
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                        const Text(
-                                          'Direct message',
-                                          style: TextStyle(
-                                            fontFamily: Cosmic.fontFamily,
-                                            fontSize: 11,
-                                            color: Ex.muted,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              if (_pendingAttachType != null &&
-                  _pendingAttachId != null &&
-                  ['job', 'skill', 'event'].contains(_pendingAttachType))
-                Container(
-                  decoration: const BoxDecoration(
-                    color: Ex.slot,
-                    border: Border(bottom: BorderSide(color: Ex.rule)),
-                  ),
-                  padding: const EdgeInsets.fromLTRB(Ex.gutter, 8, 12, 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Expanded(
-                            child: Text(
-                              'This message will include the card below.',
-                              style: Ex.meta,
-                            ),
-                          ),
-                          TextButton(
-                            style: TextButton.styleFrom(foregroundColor: Ex.gold),
-                            onPressed: () => setState(() {
-                              _pendingAttachType = null;
-                              _pendingAttachId = null;
-                            }),
-                            child: const Text(
-                              'Remove',
-                              style: TextStyle(
-                                fontFamily: Cosmic.fontFamily,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      MessagingAttachmentPreview(
-                        attachmentType: _pendingAttachType!,
-                        attachmentId: _pendingAttachId!,
-                        compact: true,
-                      ),
-                    ],
-                  ),
-                ),
-              Expanded(
-                child: StreamBuilder<List<DmMessage>>(
-                  stream: _dm.watchMessages(threadId),
-                  builder: (context, snap) {
-                    if (snap.hasError) {
-                      if (!_messagesStreamErrorLogged) {
-                        _messagesStreamErrorLogged = true;
-                        final err = snap.error!;
-                        SchedulerBinding.instance.addPostFrameCallback((_) {
-                          unawaited(
-                            ExpansionAnalytics.log(
-                              'direct_chat_messages_stream_error',
-                              entityId: widget.userId,
-                              sourceScreen: 'direct_chat',
-                              extra: ExpansionAnalytics.errorExtras(err, code: 'watch_messages'),
-                            ),
-                          );
-                        });
-                      }
-                      return Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text('${snap.error}', textAlign: TextAlign.center, style: Ex.lede),
+          _header(),
+          Expanded(
+            child: StreamBuilder<List<DmMessage>>(
+              stream: _dm.watchMessages(threadId),
+              builder: (context, snap) {
+                if (snap.hasError) {
+                  if (!_messagesStreamErrorLogged) {
+                    _messagesStreamErrorLogged = true;
+                    final err = snap.error!;
+                    SchedulerBinding.instance.addPostFrameCallback((_) {
+                      unawaited(
+                        ExpansionAnalytics.log(
+                          'direct_chat_messages_stream_error',
+                          entityId: widget.userId,
+                          sourceScreen: 'direct_chat',
+                          extra: ExpansionAnalytics.errorExtras(err, code: 'watch_messages'),
                         ),
                       );
-                    }
-                    final list = snap.data ?? [];
-                    if (list.isEmpty && snap.connectionState == ConnectionState.waiting) {
-                      return const Center(child: CircularProgressIndicator(color: Ex.red));
-                    }
-                    return ListView.builder(
-                      padding: const EdgeInsets.symmetric(horizontal: Ex.gutter, vertical: 16),
-                      itemCount: list.length,
-                      itemBuilder: (context, index) {
-                        final m = list[index];
-                        final mine = m.senderId == me;
-                        // Time under the last bubble of a run from one sender.
-                        final endsRun = index == list.length - 1 ||
-                            list[index + 1].senderId != m.senderId;
-                        final stamp = endsRun && m.createdAt != null ? _shortTime(m.createdAt!) : null;
-                        final maxBubble = MediaQuery.sizeOf(context).width * 0.78;
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: Row(
-                            mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (!mine) ...[
-                                _PersonDisc(
-                                  userId: widget.userId,
-                                  size: 28,
-                                  displayNameHint: _cachedPartnerDisplayHint ?? 'Member',
-                                ),
-                                const SizedBox(width: 8),
-                              ],
-                              Flexible(
-                                child: ConstrainedBox(
-                                  constraints: BoxConstraints(maxWidth: maxBubble),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                                    children: [
-                                      if (m.attachmentType != null &&
-                                          m.attachmentId != null &&
-                                          ['job', 'skill', 'event'].contains(m.attachmentType))
-                                        Padding(
-                                          padding: const EdgeInsets.only(bottom: 8),
-                                          child: MessagingAttachmentPreview(
-                                            attachmentType: m.attachmentType!,
-                                            attachmentId: m.attachmentId!,
-                                            compact: true,
-                                          ),
-                                        ),
-                                      GestureDetector(
-                                        onLongPress: () => _showReactionPicker(threadId, m, me),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                          decoration: BoxDecoration(
-                                            color: mine ? Ex.red : Ex.slot,
-                                            // Design: 999px. 20px is a full pill on one
-                                            // line and stays legible when text wraps.
-                                            borderRadius: BorderRadius.circular(20),
-                                          ),
-                                          child: Text(
-                                            m.text,
-                                            style: TextStyle(
-                                              fontFamily: Cosmic.fontFamily,
-                                              fontSize: 14,
-                                              height: 1.45,
-                                              fontWeight: mine ? FontWeight.w500 : FontWeight.w400,
-                                              color: Colors.white,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      if (m.reactions.isNotEmpty)
-                                        _reactionChips(threadId, m, me, mine: mine),
-                                      if (stamp != null)
-                                        Padding(
-                                          padding: const EdgeInsets.only(top: 4),
-                                          child: Text(
-                                            stamp,
-                                            style: const TextStyle(
-                                              fontFamily: Cosmic.fontFamily,
-                                              fontSize: 10,
-                                              color: Ex.faint,
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              if (mine) ...[
-                                const SizedBox(width: 8),
-                                _PersonDisc(
-                                  userId: me,
-                                  size: 28,
-                                  displayNameHint: _cachedMeDisplayHint ?? _displayHintForSignedInUser(),
-                                ),
-                              ],
-                            ],
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-              // Composer: 50px pill, `.26` hairline, 38px red send disc.
-              SafeArea(
-                top: false,
-                minimum: const EdgeInsets.only(bottom: 8),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(Ex.gutter, 0, Ex.gutter, 8),
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 50),
-                    padding: const EdgeInsets.fromLTRB(14, 0, 6, 0),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(25),
-                      border: Border.all(color: Ex.hairline),
+                    });
+                  }
+                  return ListView(
+                    padding: const EdgeInsets.symmetric(horizontal: Xr.gutter),
+                    children: [XrEmpty('${snap.error}')],
+                  );
+                }
+                final list = snap.data ?? [];
+                if (list.isEmpty && snap.connectionState == ConnectionState.waiting) {
+                  return const XrLoading();
+                }
+                // Built oldest → newest, then shown in a reversed list so the
+                // thread opens at the latest message, just above the composer.
+                final items = <Widget>[];
+                for (var i = 0; i < list.length; i++) {
+                  final m = list[i];
+                  if (_needsSeparator(i == 0 ? null : list[i - 1], m)) {
+                    items.add(XrSysMsg(_sysTime(m.createdAt!)));
+                  }
+                  items.add(
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _messageItem(threadId, m, m.senderId == me),
                     ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _controller,
-                            cursorColor: Ex.gold,
-                            style: const TextStyle(
-                              fontFamily: Cosmic.fontFamily,
-                              fontSize: 14,
-                              color: Colors.white,
-                            ),
-                            decoration: InputDecoration(
-                              hintText: 'Type a message…',
-                              hintStyle: const TextStyle(
-                                fontFamily: Cosmic.fontFamily,
-                                fontSize: 14,
-                                color: Ex.faint,
-                              ),
-                              filled: false,
-                              isDense: true,
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              contentPadding: const EdgeInsets.symmetric(vertical: 14),
-                            ),
-                            minLines: 1,
-                            maxLines: 4,
-                            textInputAction: TextInputAction.send,
-                            onSubmitted: (_) => _send(),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        SizedBox(
-                          width: 38,
-                          height: 38,
-                          child: Material(
-                            color: Ex.red,
-                            shape: const CircleBorder(),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              onTap: _sending ? null : _send,
-                              child: Center(
-                                child: _sending
-                                    ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                      )
-                                    : const Icon(
-                                        Icons.arrow_forward_rounded,
-                                        size: 18,
-                                        color: Colors.white,
-                                        semanticLabel: 'Send',
-                                      ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+                  );
+                }
+                items.add(
+                  const Padding(
+                    padding: EdgeInsets.only(top: 14, bottom: 16),
+                    child: Text(
+                      'Press and hold a message to react or copy',
+                      textAlign: TextAlign.center,
+                      style: Xr.caption,
                     ),
                   ),
+                );
+                return ListView(
+                  reverse: true,
+                  padding: const EdgeInsets.fromLTRB(Xr.gutter, 8, Xr.gutter, 0),
+                  children: items.reversed.toList(),
+                );
+              },
+            ),
+          ),
+          if (showPending) _pendingAttachment(),
+          XrComposer(
+            children: [
+              Expanded(
+                child: XrComposerField(
+                  controller: _controller,
+                  hint: 'Message $firstName…',
+                  onSubmitted: (_) => _send(),
                 ),
               ),
+              _SendButton(sending: _sending, onTap: _send),
             ],
           ),
         ],
@@ -646,49 +456,32 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
   }
 }
 
-/// The design's initials disc (pink, black 13/600 initials). Tapping opens the
-/// person's profile modal, as the avatar here always has.
-class _PersonDisc extends StatelessWidget {
-  const _PersonDisc({required this.userId, required this.size, this.displayNameHint});
+/// Composer send — accent round `.icon-btn` with the `send` icon; a spinner
+/// while the write is in flight.
+class _SendButton extends StatelessWidget {
+  const _SendButton({required this.sending, required this.onTap});
 
-  final String userId;
-  final double size;
-  final String? displayNameHint;
-
-  static String _initials(String? name) {
-    if (name == null || name.trim().isEmpty) return '?';
-    final parts = name.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
-    if (parts.length >= 2) {
-      return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
-    }
-    return parts.first.length >= 2
-        ? parts.first.substring(0, 2).toUpperCase()
-        : parts.first[0].toUpperCase();
-  }
+  final bool sending;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Ex.pink,
-      shape: const CircleBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: userId.isEmpty ? null : () => showUserProfileModal(context, userId: userId),
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: Center(
-            child: Text(
-              _initials(displayNameHint),
-              style: TextStyle(
-                fontFamily: Cosmic.fontFamily,
-                fontSize: size >= 36 ? 13 : 11,
-                fontWeight: FontWeight.w600,
-                color: Colors.black,
-              ),
-            ),
-          ),
-        ),
+    if (!sending) {
+      return Semantics(
+        label: 'Send',
+        button: true,
+        child: XrIconButton(icon: 'send', round: true, filled: Xr.accent, tooltip: 'Send', onTap: onTap),
+      );
+    }
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: const BoxDecoration(color: Xr.accent, shape: BoxShape.circle),
+      alignment: Alignment.center,
+      child: const SizedBox(
+        width: 16,
+        height: 16,
+        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
       ),
     );
   }

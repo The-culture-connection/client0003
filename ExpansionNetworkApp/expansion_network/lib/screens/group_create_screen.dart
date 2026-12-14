@@ -6,9 +6,13 @@ import 'package:go_router/go_router.dart';
 import '../analytics/expansion_analytics.dart';
 import '../data/group_categories.dart';
 import '../services/group_thread_repository.dart';
-import '../theme/app_theme.dart';
+import '../theme/expansion_redesign.dart';
 
 /// Create a community in Firestore `groups_mobile` (open to all; any signed-in user).
+///
+/// Styled after the Expansion redesign mockup's form (`VIEWS.jobForm`):
+/// close bar, headline, `.lbl` labels over `.inp` / `.ta` fields, category
+/// `.tags`, block submit pill.
 class GroupCreateScreen extends StatefulWidget {
   const GroupCreateScreen({super.key});
 
@@ -84,88 +88,40 @@ class _GroupCreateScreenState extends State<GroupCreateScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        foregroundColor: AppColors.foreground,
-        title: const Text('Create community'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
+    return XrPage(
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40 + MediaQuery.paddingOf(context).bottom),
         children: [
-          Text(
-            'Like a subreddit: this is a public space. Anyone signed in can join and start threads.',
-            style: TextStyle(fontSize: 13, color: AppColors.mutedForeground.withValues(alpha: 0.95), height: 1.35),
+          const XrBackBar(title: 'Create community', backIcon: 'x'),
+          const Text('Let’s start your community', style: TextStyle(fontFamily: Xr.font, fontSize: 24, height: 1.15, fontWeight: FontWeight.w600, color: Colors.white)),
+          const SizedBox(height: 6),
+          const Text(
+            '* Required. This is a public space — anyone signed in can join and start threads.',
+            style: Xr.captionPlain,
           ),
-          const SizedBox(height: 20),
-          TextField(
+          const XrLabel('Community name *'),
+          XrInput(
             controller: _name,
-            style: const TextStyle(color: AppColors.foreground),
-            decoration: const InputDecoration(
-              labelText: 'Community name',
-              hintText: 'e.g. Austin Alumni Founders',
-              filled: true,
-              fillColor: AppColors.secondary,
-            ),
+            hint: 'e.g. Austin Alumni Founders',
             textCapitalization: TextCapitalization.words,
           ),
-          const SizedBox(height: 16),
-          DropdownButtonFormField<String?>(
-            // Controlled selection; `value` still required until FormField API stabilizes.
-            // ignore: deprecated_member_use
-            value: _category,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: 'Category (optional)',
-              filled: true,
-              fillColor: AppColors.secondary,
-            ),
-            items: [
-              const DropdownMenuItem<String?>(value: null, child: Text('Choose a category')),
-              ...kGroupCategories.map(
-                (c) => DropdownMenuItem<String?>(value: c, child: Text(c)),
-              ),
+          const XrLabel('Category'),
+          XrTags(
+            children: [
+              for (final c in kGroupCategories)
+                XrTag(c, on: _category == c, onTap: () => setState(() => _category = _category == c ? null : c)),
             ],
-            onChanged: (v) => setState(() => _category = v),
           ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _description,
-            maxLines: 3,
-            style: const TextStyle(color: AppColors.foreground),
-            decoration: const InputDecoration(
-              labelText: 'About (optional)',
-              hintText: 'What is this community for?',
-              filled: true,
-              fillColor: AppColors.secondary,
-            ),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _rules,
-            maxLines: 4,
-            style: const TextStyle(color: AppColors.foreground),
-            decoration: const InputDecoration(
-              labelText: 'Rules (optional)',
-              filled: true,
-              fillColor: AppColors.secondary,
-            ),
-          ),
-          const SizedBox(height: 28),
-          FilledButton(
+          const XrLabel('About'),
+          XrTextArea(controller: _description, hint: 'What is this community for?', minLines: 3, maxLines: 6),
+          const XrLabel('Rules'),
+          XrTextArea(controller: _rules, hint: 'Optional', minLines: 4, maxLines: 8),
+          const SizedBox(height: 26),
+          XrPill(
+            label: 'Create community',
+            block: true,
+            busy: _submitting,
             onPressed: _submitting ? null : _submit,
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              minimumSize: const Size(double.infinity, 48),
-            ),
-            child: _submitting
-                ? const SizedBox(
-                    height: 22,
-                    width: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.onPrimary),
-                  )
-                : const Text('Create community'),
           ),
         ],
       ),

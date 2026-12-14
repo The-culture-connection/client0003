@@ -6,7 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../analytics/expansion_analytics.dart';
 import '../models/mortar_info_post.dart';
 import '../services/mortar_info_repository.dart';
-import '../theme/app_theme.dart';
+import '../theme/expansion_redesign.dart';
 import '../widgets/mortar_info_feed_tile.dart';
 
 /// Full list of published Mortar announcements (`mortar_info_posts`).
@@ -18,6 +18,8 @@ class MortarFeedScreen extends StatefulWidget {
 }
 
 class _MortarFeedScreenState extends State<MortarFeedScreen> {
+  final _stream = MortarInfoRepository().watchPublishedPosts(limit: 100);
+
   @override
   void initState() {
     super.initState();
@@ -28,53 +30,30 @@ class _MortarFeedScreenState extends State<MortarFeedScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final repo = MortarInfoRepository();
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('MORTAR feed')),
-      body: StreamBuilder<List<MortarInfoPost>>(
-        stream: repo.watchPublishedPosts(limit: 100),
+    return XrPage(
+      child: StreamBuilder<List<MortarInfoPost>>(
+        stream: _stream,
         builder: (context, snap) {
+          final Widget? state;
           if (snap.hasError) {
-            return Padding(
-              padding: const EdgeInsets.all(24),
-              child: Center(
-                child: Text(
-                  'Could not load posts.\n${snap.error}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: AppColors.mutedForeground),
-                ),
-              ),
-            );
+            state = XrEmpty('Could not load posts.\n${snap.error}');
+          } else if (!snap.hasData) {
+            state = const XrLoading();
+          } else if (snap.data!.isEmpty) {
+            state = const XrEmpty('No MORTAR updates yet.');
+          } else {
+            state = null;
           }
-          if (!snap.hasData) {
-            return const Center(
-              child: SizedBox(
-                width: 28,
-                height: 28,
-                child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
-              ),
-            );
-          }
-          final posts = snap.data!;
-          if (posts.isEmpty) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'No MORTAR updates yet.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: AppColors.mutedForeground),
-                ),
-              ),
-            );
-          }
+          final posts = snap.data ?? const <MortarInfoPost>[];
+          final count = state == null ? posts.length : 1;
           return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-            itemCount: posts.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 12),
+            padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40),
+            itemCount: count + 1,
+            separatorBuilder: (_, i) => SizedBox(height: i == 0 ? 0 : 12),
             itemBuilder: (context, i) {
-              final p = posts[i];
+              if (i == 0) return const XrBackBar(title: 'MORTAR feed');
+              if (state != null) return state;
+              final p = posts[i - 1];
               return MortarInfoFeedTile(
                 post: p,
                 compact: true,

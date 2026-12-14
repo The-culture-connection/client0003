@@ -11,8 +11,7 @@ import '../analytics/expansion_analytics.dart';
 import '../auth/auth_controller.dart';
 import '../data/curriculum_onboarding_data.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/cosmic.dart';
-import '../theme/expansion_board.dart';
+import '../theme/expansion_redesign.dart';
 import '../widgets/curriculum_skill_category_card.dart';
 
 /// Two-phase onboarding.
@@ -661,39 +660,39 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Widget build(BuildContext context) {
     final email = FirebaseAuth.instance.currentUser?.email ?? '';
 
-    // Claude Design "Current app style" › AppOnboarding.dc.html: black frame,
-    // red planet top-right, 44px back chevron, gold italic step eyebrow,
-    // 28/600 title, tracked section heads, 40px choice pills, 52px red pill.
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: Stack(
+    // Redesign mockup › VIEWS.role / skills / setup step chrome: back bar
+    // titled "Step n of N", the glowing progress line, then each page's
+    // eyebrow, headline, body and fields, ending in block pills.
+    return XrPage(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const ExRedPlanet(),
-          SafeArea(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 0),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _buildTopBar(context),
-                _buildProgress(context),
-                Expanded(
-                  child: PageView(
-                    controller: _pageController,
-                    physics: const NeverScrollableScrollPhysics(),
-                    onPageChanged: (i) => setState(() => _stepIndex = i),
-                    children: [
-                      _buildStepTerms(context),
-                      _buildStepBasics(context),
-                      _buildStepGoals(context),
-                      _buildCheckpoint(context),
-                      _buildStepAbout(context, email),
-                      _buildStepConfidentSkills(context),
-                      _buildStepDesiredSkills(context),
-                      _buildStepTribe(context),
-                      _buildStepWorkStructure(context),
-                      _buildStepProfileLinks(context),
-                    ],
-                  ),
-                ),
+                _buildStepBar(context),
+                XrProgress(value: _progressValue()),
+              ],
+            ),
+          ),
+          Expanded(
+            child: PageView(
+              controller: _pageController,
+              physics: const NeverScrollableScrollPhysics(),
+              onPageChanged: (i) => setState(() => _stepIndex = i),
+              children: [
+                _buildStepTerms(context),
+                _buildStepBasics(context),
+                _buildStepGoals(context),
+                _buildCheckpoint(context),
+                _buildStepAbout(context, email),
+                _buildStepConfidentSkills(context),
+                _buildStepDesiredSkills(context),
+                _buildStepTribe(context),
+                _buildStepWorkStructure(context),
+                _buildStepProfileLinks(context),
               ],
             ),
           ),
@@ -702,167 +701,167 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  /// Back chevron (on every page that had a Back button) and Sign out.
-  Widget _buildTopBar(BuildContext context) {
-    final canGoBack = _stepIndex != 0 && _stepIndex != _checkpointIndex;
+  bool get _canGoBack => _stepIndex != 0 && _stepIndex != _checkpointIndex;
+
+  /// "Step n of N" within the current phase (quick start or full profile).
+  String _stepTitle() {
+    if (_stepIndex == _checkpointIndex) return 'Quick start done';
+    final quick = _stepIndex < _checkpointIndex;
+    final count = quick ? _quickStepCount : _fullStepCount;
+    final position = quick ? _stepIndex : _stepIndex - _fullStart;
+    return 'Step ${position + 1} of $count';
+  }
+
+  double _progressValue() {
+    if (_stepIndex == _checkpointIndex) return 1;
+    final quick = _stepIndex < _checkpointIndex;
+    final count = quick ? _quickStepCount : _fullStepCount;
+    final position = quick ? _stepIndex : _stepIndex - _fullStart;
+    return (position + 1) / count;
+  }
+
+  /// `.back` bar — the back button only where a previous step exists.
+  Widget _buildStepBar(BuildContext context) {
+    if (_canGoBack) {
+      return XrBackBar(title: _stepTitle(), onBack: _saving ? () {} : _previousStep);
+    }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 8, 12, 0),
+      padding: const EdgeInsets.only(bottom: 18),
       child: SizedBox(
-        height: 44,
+        height: 40,
         child: Row(
           children: [
-            if (canGoBack)
-              SizedBox(
-                width: 44,
-                height: 44,
-                child: IconButton(
-                  padding: EdgeInsets.zero,
-                  tooltip: 'Back',
-                  onPressed: _saving ? null : _previousStep,
-                  icon: const Icon(Icons.chevron_left_rounded, size: 26, color: Colors.white),
-                ),
-              ),
-            const Spacer(),
-            TextButton(
-              style: TextButton.styleFrom(
-                foregroundColor: Ex.muted,
-                minimumSize: const Size(44, 44),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                textStyle: const TextStyle(fontFamily: Cosmic.fontFamily, fontSize: 12, fontWeight: FontWeight.w500),
-              ),
-              onPressed: _saving
-                  ? null
-                  : () async {
-                      await FirebaseAuth.instance.signOut();
-                      if (context.mounted) context.go('/');
-                    },
-              child: const Text('Sign out'),
+            const SizedBox(width: 40),
+            Expanded(
+              child: Text(_stepTitle(), textAlign: TextAlign.center, style: Xr.backTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
+            const SizedBox(width: 40),
           ],
         ),
       ),
     );
   }
 
-  /// Phase + step eyebrow, numbered dots for the current phase, and why the
-  /// step exists.
-  Widget _buildProgress(BuildContext context) {
-    if (_stepIndex == _checkpointIndex) return const SizedBox(height: 8);
-    final quick = _stepIndex < _checkpointIndex;
-    final count = quick ? _quickStepCount : _fullStepCount;
-    final position = quick ? _stepIndex : _stepIndex - _fullStart;
-    final phase = quick ? 'Quick start' : 'Full profile';
+  /// A scrolling step page.
+  Widget _page(List<Widget> children) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(Xr.gutter, 0, Xr.gutter, 40),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+    );
+  }
+
+  /// Eyebrow (why we ask), headline, and the body line saying whether the
+  /// step is required.
+  Widget _stepHeader(BuildContext context, {required String title, required bool required, String? instruction}) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+      padding: const EdgeInsets.only(bottom: 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ExEyebrow('$phase · Step ${position + 1} of $count'),
+          XrEyebrow(_purposes[_stepIndex] ?? ''),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              for (var i = 0; i < count; i++) ...[
-                if (i > 0) const SizedBox(width: 6),
-                _StepDot(
-                  label: '${i + 1}',
-                  state: i < position
-                      ? _DotState.done
-                      : i == position
-                      ? _DotState.active
-                      : _DotState.upcoming,
-                ),
-              ],
-            ],
+          Text(title, style: Xr.headline),
+          const SizedBox(height: 6),
+          Text(
+            instruction ??
+                (required
+                    ? 'You must complete this step to continue. Fields marked * are required.'
+                    : 'You can skip this step — tap Continue to move on.'),
+            style: Xr.bodyText,
           ),
-          const SizedBox(height: 10),
-          Text(_purposes[_stepIndex] ?? '', style: Ex.lede),
         ],
       ),
-    );
-  }
-
-  /// Title block for every step, led by an unmissable REQUIRED / OPTIONAL badge.
-  Widget _stepHeader(BuildContext context, {required String title, required bool required, String? instruction}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _RequirementBadge(required: required),
-        const SizedBox(height: 10),
-        Text(title, style: Ex.screenTitle),
-        const SizedBox(height: 10),
-        Text(
-          instruction ??
-              (required
-                  ? 'You must complete this step to continue. Fields marked * are required.'
-                  : 'You can skip this step — tap Continue to move on.'),
-          style: Ex.lede,
-        ),
-      ],
-    );
-  }
-
-  /// "n of 3 minimum" — red until the requirement is met, then teal.
-  Widget _countIndicator(int selected, int minimum, String noun) {
-    final met = selected >= minimum;
-    final color = met ? Ex.tealLight : Ex.live;
-    return Row(
-      children: [
-        Icon(met ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded, size: 16, color: color),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            minimum == 1
-                ? '$selected selected · at least 1 $noun required'
-                : '$selected of $minimum minimum $noun selected',
-            style: Ex.meta.copyWith(color: color, fontWeight: FontWeight.w600),
-          ),
-        ),
-      ],
     );
   }
 
   Widget _errorBanner() {
     if (_error == null) return const SizedBox.shrink();
-    return Container(
-      margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: Ex.live.withValues(alpha: 0.12),
-        borderRadius: const BorderRadius.all(Radius.circular(14)),
-        border: Border.all(color: Ex.live),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.error_outline_rounded, color: Ex.live, size: 18),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(_error!, style: Ex.meta.copyWith(color: Ex.live)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Primary action pinned under a step (Back lives in the top bar).
-  Widget _navBar({String nextLabel = 'Continue', VoidCallback? onNext}) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-      child: ExPill(label: nextLabel, uppercase: false, busy: _saving, onPressed: _saving ? null : (onNext ?? _nextStep)),
+      padding: const EdgeInsets.only(top: 16),
+      child: Text(_error!, style: Xr.bodyText.copyWith(color: Xr.accentText)),
     );
   }
 
-  /// An outline that turns red around a required choice group left empty.
+  /// Solid Continue + ghost Back (where there is a previous step), then the
+  /// sign-out link.
+  Widget _navBar({String nextLabel = 'Continue', VoidCallback? onNext}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _errorBanner(),
+        const SizedBox(height: 22),
+        XrPill(label: nextLabel, block: true, busy: _saving, onPressed: _saving ? null : (onNext ?? _nextStep)),
+        if (_canGoBack) ...[
+          const SizedBox(height: 10),
+          XrPill(label: 'Back', kind: XrPillKind.ghost, block: true, onPressed: _saving ? null : _previousStep),
+        ],
+        const SizedBox(height: 8),
+        _signOutLink(),
+      ],
+    );
+  }
+
+  Widget _signOutLink() {
+    return Center(
+      child: TextButton(
+        style: TextButton.styleFrom(
+          foregroundColor: Xr.muted,
+          minimumSize: const Size(44, 44),
+          textStyle: const TextStyle(fontFamily: Xr.font, fontSize: 12, fontWeight: FontWeight.w500),
+        ),
+        onPressed: _saving
+            ? null
+            : () async {
+                await FirebaseAuth.instance.signOut();
+                if (mounted) context.go('/');
+              },
+        child: const Text('Sign out'),
+      ),
+    );
+  }
+
+  /// An outline that turns alert-red around a required choice group left empty.
   Widget _choiceGroup({required bool missing, required Widget child}) {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 150),
-      padding: missing ? const EdgeInsets.all(10) : EdgeInsets.zero,
+      padding: missing ? const EdgeInsets.all(8) : EdgeInsets.zero,
       decoration: BoxDecoration(
-        borderRadius: Ex.cardRadius,
-        border: Border.all(color: missing ? Ex.live : Colors.transparent),
+        borderRadius: BorderRadius.circular(Xr.rChip + 4),
+        border: Border.all(color: missing ? Xr.alert : Colors.transparent),
       ),
       child: child,
     );
   }
+
+  /// `.grid2` of `.roletile`s.
+  Widget _tileGrid(List<Widget> tiles) {
+    final rows = <Widget>[];
+    for (var i = 0; i < tiles.length; i += 2) {
+      if (i > 0) rows.add(const SizedBox(height: 10));
+      rows.add(
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: tiles[i]),
+              const SizedBox(width: 10),
+              Expanded(child: i + 1 < tiles.length ? tiles[i + 1] : const SizedBox.shrink()),
+            ],
+          ),
+        ),
+      );
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+  }
+
+  static const Map<String, String> _goalIcons = {
+    'Learn more soft skills (networking, lead generation)': 'msg',
+    'Learn more technical skills': 'cpu',
+    'Sell skills/services': 'coin',
+    'Buy skills/services': 'bag',
+    'Grow my network': 'globe',
+    'Build partnerships': 'hand',
+  };
 
   static const _termsText = '''Last update: July 2023
 
@@ -894,467 +893,386 @@ MORTAR, 340 Reading Road, Cincinnati, Ohio 45202
 www.wearemortar.com''';
 
   Widget _buildStepTerms(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _stepHeader(
-            context,
-            title: 'Welcome to MORTAR',
-            required: true,
-            instruction: 'Please review and agree to our Terms of Use before continuing.',
-          ),
-          const SizedBox(height: 20),
-          // Scrollable terms box
-          Container(
-            height: 220,
-            decoration: BoxDecoration(
-              gradient: Cosmic.panelFill,
-              border: Border.all(color: Ex.hairline),
-              borderRadius: Ex.cardRadius,
-            ),
-            child: const ClipRRect(
-              borderRadius: Ex.cardRadius,
-              child: SingleChildScrollView(
-                padding: EdgeInsets.all(14),
-                child: Text(
-                  _termsText,
-                  style: TextStyle(fontFamily: Cosmic.fontFamily, fontSize: 11, height: 1.5, color: Ex.muted),
-                ),
-              ),
+    final termsMissing = _showFieldErrors() && !_termsAccepted;
+    return _page([
+      _stepHeader(
+        context,
+        title: 'Welcome to MORTAR',
+        required: true,
+        instruction: 'Please review and agree to our Terms of Use before continuing.',
+      ),
+      // Scrollable terms box
+      Container(
+        height: 220,
+        decoration: BoxDecoration(
+          gradient: Xr.chip,
+          border: Border.all(color: Xr.chipBorder),
+          borderRadius: BorderRadius.circular(Xr.rChip),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(Xr.rChip),
+          child: const SingleChildScrollView(
+            padding: EdgeInsets.all(14),
+            child: Text(
+              _termsText,
+              style: TextStyle(fontFamily: Xr.font, fontSize: 11, height: 1.5, fontWeight: FontWeight.w300, color: Xr.body),
             ),
           ),
-          const SizedBox(height: 20),
-          // Terms acceptance -- required
-          Container(
-            decoration: BoxDecoration(
-              borderRadius: const BorderRadius.all(Radius.circular(14)),
-              border: Border.all(color: _showFieldErrors() && !_termsAccepted ? Ex.live : Colors.transparent),
-            ),
-            child: InkWell(
-              onTap: () => setState(() => _termsAccepted = !_termsAccepted),
-              borderRadius: const BorderRadius.all(Radius.circular(14)),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _BoardCheckbox(value: _termsAccepted, onChanged: (v) => setState(() => _termsAccepted = v ?? false)),
-                  const SizedBox(width: 4),
-                  const Expanded(
-                    child: Padding(
-                      padding: EdgeInsets.only(top: 13),
-                      child: Text.rich(
-                        TextSpan(
-                          style: _bodyText,
-                          children: [
-                            TextSpan(text: 'I have read and agree to the '),
-                            TextSpan(
-                              text: 'MORTAR Terms of Use',
-                              style: TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            TextSpan(
-                              text: ' *',
-                              style: TextStyle(color: Ex.live, fontWeight: FontWeight.w700),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          // Email opt-in -- optional
-          InkWell(
-            onTap: () => setState(() => _emailOptIn = !_emailOptIn),
-            borderRadius: const BorderRadius.all(Radius.circular(14)),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        ),
+      ),
+      const SizedBox(height: 20),
+      _tileGrid([
+        // Terms acceptance -- required
+        _RoleTile(
+          icon: 'doc',
+          selected: _termsAccepted,
+          missing: termsMissing,
+          semanticsLabel: 'I have read and agree to the MORTAR Terms of Use (required)',
+          onTap: () => setState(() => _termsAccepted = !_termsAccepted),
+          label: const Text.rich(
+            TextSpan(
               children: [
-                _BoardCheckbox(value: _emailOptIn, onChanged: (v) => setState(() => _emailOptIn = v ?? false)),
-                const SizedBox(width: 4),
-                const Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.only(top: 13),
-                    child: Text(
-                      'I agree to receive emails from MORTAR about course updates, events, and community news. (Optional -- you can change this in your settings)',
-                      style: Ex.lede,
-                    ),
-                  ),
-                ),
+                TextSpan(text: 'I agree to the MORTAR Terms of Use'),
+                TextSpan(text: ' *', style: TextStyle(color: Xr.accentText, fontWeight: FontWeight.w700)),
               ],
             ),
+            textAlign: TextAlign.center,
           ),
-          _errorBanner(),
-          const SizedBox(height: 30),
-          ExPill(label: 'Continue', uppercase: false, onPressed: _nextStep),
-          const SizedBox(height: 16),
-        ],
+        ),
+        // Email opt-in -- optional
+        _RoleTile(
+          icon: 'msg',
+          selected: _emailOptIn,
+          semanticsLabel: 'Email me MORTAR updates (optional)',
+          onTap: () => setState(() => _emailOptIn = !_emailOptIn),
+          label: const Text('Email me MORTAR updates (optional)', textAlign: TextAlign.center),
+        ),
+      ]),
+      const SizedBox(height: 12),
+      const Text(
+        'Emails cover course updates, events, and community news. You can change this in your settings.',
+        style: Xr.caption,
       ),
-    );
+      _navBar(),
+    ]);
   }
 
   Widget _buildStepBasics(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _stepHeader(context, title: 'About you', required: true),
-                const SizedBox(height: 26),
-                if (!_nameFromSignUp) _labeledField('First name', _firstName, required: true),
-                _labeledField('Profession', _profession, required: true),
-                _errorBanner(),
-              ],
-            ),
-          ),
-        ),
-        _navBar(),
-      ],
-    );
+    return _page([
+      _stepHeader(context, title: 'About you', required: true),
+      if (!_nameFromSignUp) _labeledField('First name', _firstName, required: true),
+      _labeledField('Profession', _profession, required: true),
+      _navBar(),
+    ]);
   }
 
   Widget _buildStepGoals(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+    return _page([
+      _stepHeader(
+        context,
+        title: 'How can we help your business grow?',
+        required: true,
+        instruction: 'You must complete this step to continue. Select all that apply.',
+      ),
+      _choiceGroup(
+        missing: _showFieldErrors() && _selectedGoals.isEmpty,
+        child: _tileGrid([
+          for (final goal in kBusinessGoals)
+            _RoleTile(
+              icon: _goalIcons[goal] ?? 'spark',
+              selected: _selectedGoals.contains(goal),
+              semanticsLabel: goal,
+              onTap: () => _toggleGoal(goal),
+              label: Text(goal, textAlign: TextAlign.center),
+            ),
+        ]),
+      ),
+      _navBar(),
+    ]);
+  }
+
+  /// Between the phases (`VIEWS.setup`): the minimal profile is saved; a ring
+  /// shows real progress, "Up next" lists the full-profile sections and
+  /// "Done" what quick start covered. Enter now or keep going.
+  Widget _buildCheckpoint(BuildContext context) {
+    final name = _firstName.text.trim();
+    final profession = _profession.text.trim();
+    final done = <(String, String)>[
+      ('Accept the Terms of Use', _emailOptIn ? 'Accepted · MORTAR emails on' : 'Accepted'),
+      ('About you', [name, profession].where((s) => s.isNotEmpty).join(' · ')),
+      ('Business goals', '${_selectedGoals.length} selected'),
+    ];
+    const upNext = <(String, String)>[
+      ('Identity + location', 'City, cohort, photo, bio and company'),
+      ('Skills you can offer', 'Pick at least $_minSkills'),
+      ('Skills you want to learn', 'Pick at least $_minSkills'),
+      ('Your tribe', 'The industry community you belong to'),
+      ('Work structure', 'Flexibility, hours and ownership (optional)'),
+      ('Profile links', 'LinkedIn, portfolio and socials (optional)'),
+    ];
+    final total = done.length + upNext.length;
+    return _page([
+      XrPanel(
+        glow: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                _stepHeader(
-                  context,
-                  title: 'How can we help your business grow?',
-                  required: true,
-                  instruction: 'You must complete this step to continue. Select all that apply.',
+                XrRing(
+                  fraction: done.length / total,
+                  label: '${done.length}/$total',
+                  size: 74,
+                  inner: 60,
+                  centre: const Color(0xFF120608),
                 ),
-                const SizedBox(height: 26),
-                _sectionHeading("I'm looking for"),
-                const SizedBox(height: 10),
-                _choiceGroup(
-                  missing: _showFieldErrors() && _selectedGoals.isEmpty,
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                const SizedBox(width: 18),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final goal in kBusinessGoals)
-                        _ChoicePill(
-                          label: goal,
-                          selected: _selectedGoals.contains(goal),
-                          activeColor: Ex.pink,
-                          onTap: () => _toggleGoal(goal),
-                        ),
+                      XrEyebrow('Almost there'),
+                      SizedBox(height: 6),
+                      Text('Finish your\nmember profile', style: Xr.h2),
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
-                _countIndicator(_selectedGoals.length, 1, 'goal'),
-                _errorBanner(),
               ],
             ),
-          ),
+            const SizedBox(height: 14),
+            const Text(
+              'Your basic profile is saved, so you can go in now. Complete your profile to get the full Mortarverse experience.',
+              style: Xr.bodyText,
+            ),
+          ],
         ),
-        _navBar(),
+      ),
+      const XrSection('Up next'),
+      for (var i = 0; i < upNext.length; i++) ...[
+        if (i > 0) const SizedBox(height: 10),
+        XrChip(
+          onTap: _saving ? null : _chooseCompleteProfile,
+          child: _checklistRow(upNext[i].$1, upNext[i].$2, on: false, chevron: true),
+        ),
       ],
-    );
+      const XrSection('Done'),
+      for (var i = 0; i < done.length; i++) ...[
+        if (i > 0) const SizedBox(height: 10),
+        XrChip(opacity: .75, child: _checklistRow(done[i].$1, done[i].$2, on: true)),
+      ],
+      _errorBanner(),
+      const SizedBox(height: 24),
+      XrPill(label: 'Complete profile', block: true, onPressed: _saving ? null : _chooseCompleteProfile),
+      const SizedBox(height: 10),
+      XrPill(label: 'Continue', kind: XrPillKind.ghost, block: true, onPressed: _saving ? null : _chooseContinueMinimal),
+      const SizedBox(height: 8),
+      _signOutLink(),
+    ]);
   }
 
-  /// Between the phases: the minimal profile is saved; enter now or keep going.
-  Widget _buildCheckpoint(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 32, 20, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Icon(Icons.check_circle_rounded, size: 64, color: Ex.teal),
-          const SizedBox(height: 20),
-          const Text(
-            'Profile is minimally complete, fully complete profile to get the full '
-            'Mortarverse experience.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: Cosmic.fontFamily,
-              fontSize: 20,
-              height: 1.35,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.2,
-              color: Colors.white,
-            ),
+  Widget _checklistRow(String title, String subtitle, {required bool on, bool chevron = false}) {
+    return Row(
+      children: [
+        XrCheck(on: on),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: Xr.strongSmall),
+              if (subtitle.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(subtitle, style: Xr.captionPlain),
+              ],
+            ],
           ),
-          _errorBanner(),
-          const SizedBox(height: 30),
-          ExPill(label: 'Complete profile', uppercase: false, onPressed: _saving ? null : _chooseCompleteProfile),
-          const SizedBox(height: 10),
-          ExPill(label: 'Continue', uppercase: false, kind: ExPillKind.outline, onPressed: _saving ? null : _chooseContinueMinimal),
-        ],
-      ),
+        ),
+        if (chevron) const XrIcon('chev', size: 18, color: Xr.muted),
+      ],
     );
   }
 
   Widget _buildStepAbout(BuildContext context, String email) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _stepHeader(context, title: 'Identity + location', required: true),
-                const SizedBox(height: 26),
-                if (!_nameFromSignUp) _labeledField('Last name', _lastName, required: true),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: _labeledField('City', _city, required: true)),
-                    const SizedBox(width: 12),
-                    Expanded(child: _labeledField('State (or metro)', _state, required: true)),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                _fieldLabel(context, 'Cohort', required: true),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _ChoicePill(
-                      label: 'I am in a cohort',
-                      selected: !_notInCohort,
-                      activeColor: Ex.gold,
-                      radio: true,
-                      onTap: () => setState(() => _notInCohort = false),
-                    ),
-                    _ChoicePill(
-                      label: 'Not in a cohort',
-                      selected: _notInCohort,
-                      activeColor: Ex.gold,
-                      radio: true,
-                      onTap: () => setState(() {
-                        _notInCohort = true;
-                      }),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                if (!_notInCohort) ...[
-                  if (_cohortProvisioned && !_cohortIdIsBlank())
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 18),
-                      child: Text('Cohort ID: ${_cohortId.text.trim()}', style: Ex.lede.copyWith(fontSize: 14)),
-                    )
-                  else ...[
-                    _labeledField('Cohort ID', _cohortId, required: true),
-                  ],
-                ],
-                if (_needsAlumniCityProgram(context)) ...[
-                  _labeledField('What city program did you graduate from?', _graduatedCityProgram, required: true),
-                ],
-                _fieldLabel(context, 'Profile photo', required: false),
-                const SizedBox(height: 10),
-                _imagePickRow(
-                  icon: Icons.person_outline,
-                  label: _pickedProfilePhoto == null ? 'Add profile photo' : _pickedProfilePhoto!.name,
-                  onPick: _saving ? null : _pickProfilePhoto,
-                  picked: _pickedProfilePhoto != null,
-                  onClear: () => setState(() => _pickedProfilePhoto = null),
-                ),
-                const SizedBox(height: 18),
-                _fieldLabel(context, 'Business logo', required: false),
-                const SizedBox(height: 10),
-                _imagePickRow(
-                  icon: Icons.add_photo_alternate_outlined,
-                  label: _pickedBusinessLogo == null ? 'Add business logo' : _pickedBusinessLogo!.name,
-                  onPick: _saving ? null : _pickBusinessLogo,
-                  picked: _pickedBusinessLogo != null,
-                  onClear: () => setState(() => _pickedBusinessLogo = null),
-                ),
-                const SizedBox(height: 24),
-                _labeledField('Bio', _bio, maxLines: 4, required: true),
-                _labeledField('Business or Company name', _company, required: true),
-                _ReadOnlyUnderline(label: 'Email', value: email.isEmpty ? '--' : email),
-                _errorBanner(),
-              ],
-            ),
+    return _page([
+      _stepHeader(context, title: 'Identity + location', required: true),
+      if (!_nameFromSignUp) _labeledField('Last name', _lastName, required: true),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: _labeledField('City', _city, required: true)),
+          const SizedBox(width: 12),
+          Expanded(child: _labeledField('State (or metro)', _state, required: true)),
+        ],
+      ),
+      _fieldLabel('Cohort', required: true),
+      XrTags(
+        children: [
+          _ChoiceTag(
+            label: 'I am in a cohort',
+            selected: !_notInCohort,
+            radio: true,
+            onTap: () => setState(() => _notInCohort = false),
           ),
-        ),
-        _navBar(),
+          _ChoiceTag(
+            label: 'Not in a cohort',
+            selected: _notInCohort,
+            radio: true,
+            onTap: () => setState(() {
+              _notInCohort = true;
+            }),
+          ),
+        ],
+      ),
+      if (!_notInCohort) ...[
+        if (_cohortProvisioned && !_cohortIdIsBlank()) ...[
+          _fieldLabel('Cohort ID', required: true),
+          _ReadOnlyBox(value: _cohortId.text.trim()),
+        ] else ...[
+          _labeledField('Cohort ID', _cohortId, required: true),
+        ],
       ],
-    );
+      if (_needsAlumniCityProgram(context)) ...[
+        _labeledField('What city program did you graduate from?', _graduatedCityProgram, required: true),
+      ],
+      _fieldLabel('Profile photo', required: false),
+      _imagePickRow(
+        icon: 'cam',
+        label: _pickedProfilePhoto == null ? 'Add profile photo' : _pickedProfilePhoto!.name,
+        onPick: _saving ? null : _pickProfilePhoto,
+        picked: _pickedProfilePhoto != null,
+        onClear: () => setState(() => _pickedProfilePhoto = null),
+      ),
+      _fieldLabel('Business logo', required: false),
+      _imagePickRow(
+        icon: 'image',
+        label: _pickedBusinessLogo == null ? 'Add business logo' : _pickedBusinessLogo!.name,
+        onPick: _saving ? null : _pickBusinessLogo,
+        picked: _pickedBusinessLogo != null,
+        onClear: () => setState(() => _pickedBusinessLogo = null),
+      ),
+      _labeledField('Bio', _bio, maxLines: 4, required: true),
+      _labeledField('Business or Company name', _company, required: true),
+      _fieldLabel('Email', required: false, showOptional: false),
+      _ReadOnlyBox(value: email.isEmpty ? '--' : email),
+      _navBar(),
+    ]);
   }
 
-  /// Icon + 40px outline pill to pick an image, with a clear button once set.
+  /// A chip-surface row to pick an image, with a clear button once set.
   /// Disabled (pick and clear) while saving, as before.
   Widget _imagePickRow({
-    required IconData icon,
+    required String icon,
     required String label,
     required VoidCallback? onPick,
     required bool picked,
     required VoidCallback onClear,
   }) {
-    return Row(
-      children: [
-        Icon(icon, size: 40, color: Ex.muted),
-        const SizedBox(width: 12),
-        Expanded(
-          child: ExPill(label: label, kind: ExPillKind.outline, height: 40, uppercase: false, onPressed: onPick),
+    return Opacity(
+      opacity: onPick == null ? .5 : 1,
+      child: XrChip(
+        onTap: onPick,
+        padding: EdgeInsets.fromLTRB(14, picked ? 6 : 13, picked ? 6 : 14, picked ? 6 : 13),
+        child: Row(
+          children: [
+            XrIcon(icon, color: Xr.accentText),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: Xr.strongSmall),
+            ),
+            if (picked)
+              XrIconButton(icon: 'x', size: 34, tooltip: 'Remove', onTap: _saving ? null : onClear)
+            else
+              const XrIcon('plus', size: 18, color: Xr.muted),
+          ],
         ),
-        if (picked)
-          IconButton(
-            onPressed: _saving ? null : onClear,
-            icon: const Icon(Icons.clear),
-            color: Colors.white,
-            disabledColor: Ex.faint,
-          ),
-      ],
+      ),
     );
   }
 
   Widget _buildStepConfidentSkills(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _stepHeader(
-                context,
-                title: 'What skills are you confident in?',
-                required: true,
-                instruction:
-                    'You must select at least $_minSkills skills to continue. Expand a category to choose specific skills.',
+    return _page([
+      _stepHeader(
+        context,
+        title: 'What skills are you confident in?',
+        required: true,
+        instruction: 'You must select at least $_minSkills skills to continue. Open a category to pick specific skills.',
+      ),
+      _choiceGroup(
+        missing: _showFieldErrors() && _confidentSkills.length < _minSkills,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < kCurriculumSkillCategories.length; i++) ...[
+              if (i > 0) const SizedBox(height: 10),
+              CurriculumSkillCategoryCard(
+                category: kCurriculumSkillCategories[i],
+                expanded: _expandedOfferedCategoryTitle == kCurriculumSkillCategories[i].title,
+                selectedSkills: _confidentSkills,
+                onHeaderTap: () => _toggleOfferedCategory(kCurriculumSkillCategories[i].title),
+                onSkillToggle: _toggleConfidentSkill,
               ),
-              const SizedBox(height: 26),
-              _sectionHeading('I can offer'),
-              const SizedBox(height: 10),
-              _countIndicator(_confidentSkills.length, _minSkills, 'skills'),
             ],
-          ),
+          ],
         ),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-            children: [
-              for (final cat in kCurriculumSkillCategories)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: CurriculumSkillCategoryCard(
-                    category: cat,
-                    expanded: _expandedOfferedCategoryTitle == cat.title,
-                    selectedSkills: _confidentSkills,
-                    onHeaderTap: () => _toggleOfferedCategory(cat.title),
-                    onSkillToggle: _toggleConfidentSkill,
-                  ),
-                ),
-            ],
-          ),
-        ),
-        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: _errorBanner()),
-        _navBar(),
-      ],
-    );
+      ),
+      _navBar(nextLabel: 'Continue · ${_confidentSkills.length} skills'),
+    ]);
   }
 
   Widget _buildStepDesiredSkills(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _stepHeader(
-                context,
-                title: 'What skills do you want to acquire?',
-                required: true,
-                instruction:
-                    'You must select at least $_minSkills skills to continue. Expand a category to choose specific skills.',
+    return _page([
+      _stepHeader(
+        context,
+        title: 'What skills do you want to acquire?',
+        required: true,
+        instruction: 'You must select at least $_minSkills skills to continue. Open a category to pick specific skills.',
+      ),
+      _choiceGroup(
+        missing: _showFieldErrors() && _desiredSkills.length < _minSkills,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < kCurriculumSkillCategories.length; i++) ...[
+              if (i > 0) const SizedBox(height: 10),
+              CurriculumSkillCategoryCard(
+                category: kCurriculumSkillCategories[i],
+                expanded: _expandedSeekingCategoryTitle == kCurriculumSkillCategories[i].title,
+                selectedSkills: _desiredSkills,
+                onHeaderTap: () => _toggleSeekingCategory(kCurriculumSkillCategories[i].title),
+                onSkillToggle: _toggleDesiredSkill,
               ),
-              const SizedBox(height: 26),
-              _sectionHeading("I'm looking for"),
-              const SizedBox(height: 10),
-              _countIndicator(_desiredSkills.length, _minSkills, 'skills'),
             ],
-          ),
+          ],
         ),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-            children: [
-              for (final cat in kCurriculumSkillCategories)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: CurriculumSkillCategoryCard(
-                    category: cat,
-                    expanded: _expandedSeekingCategoryTitle == cat.title,
-                    selectedSkills: _desiredSkills,
-                    onHeaderTap: () => _toggleSeekingCategory(cat.title),
-                    onSkillToggle: _toggleDesiredSkill,
-                  ),
-                ),
-            ],
-          ),
-        ),
-        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: _errorBanner()),
-        _navBar(),
-      ],
-    );
+      ),
+      _navBar(nextLabel: 'Continue · ${_desiredSkills.length} skills'),
+    ]);
   }
 
   Widget _buildStepTribe(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _stepHeader(
-                  context,
-                  title: 'What tribe are you in?',
-                  required: true,
-                  instruction: 'You must select one to continue.',
-                ),
-                const SizedBox(height: 26),
-                _choiceGroup(
-                  missing: _showFieldErrors() && _selectedTribe == null,
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final ind in kIndustries)
-                        _ChoicePill(
-                          label: ind,
-                          selected: _selectedTribe == ind,
-                          activeColor: Ex.gold,
-                          radio: true,
-                          onTap: () => setState(() => _selectedTribe = ind),
-                        ),
-                    ],
-                  ),
-                ),
-                _errorBanner(),
-              ],
-            ),
-          ),
+    return _page([
+      _stepHeader(
+        context,
+        title: 'What tribe are you in?',
+        required: true,
+        instruction: 'You must select one to continue.',
+      ),
+      _choiceGroup(
+        missing: _showFieldErrors() && _selectedTribe == null,
+        child: XrTags(
+          children: [
+            for (final ind in kIndustries)
+              _ChoiceTag(
+                label: ind,
+                selected: _selectedTribe == ind,
+                radio: true,
+                onTap: () => setState(() => _selectedTribe = ind),
+              ),
+          ],
         ),
-        _navBar(),
-      ],
-    );
+      ),
+      _navBar(),
+    ]);
   }
 
   /// One work-structure slider: name + current value, the slider, range ends.
@@ -1369,18 +1287,17 @@ www.wearemortar.com''';
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(title, style: Ex.cardTitle),
-            Text(valueLabel, style: Ex.meta.copyWith(fontSize: 13)),
+            Expanded(child: Text(title, style: Xr.strongSmall)),
+            Text(valueLabel, style: Xr.captionPlain.copyWith(fontSize: 12, color: Xr.accentText)),
           ],
         ),
         slider,
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(minLabel, style: Ex.meta.copyWith(fontSize: 11)),
-            Text(maxLabel, style: Ex.meta.copyWith(fontSize: 11)),
+            Text(minLabel, style: Xr.captionPlain),
+            Text(maxLabel, style: Xr.captionPlain),
           ],
         ),
       ],
@@ -1388,319 +1305,270 @@ www.wearemortar.com''';
   }
 
   Widget _buildStepWorkStructure(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _stepHeader(
-                  context,
-                  title: 'What is your ideal work structure?',
-                  required: false,
-                  instruction: 'Adjust the sliders to match your preferences, or tap Continue to keep the defaults.',
+    return _page([
+      _stepHeader(
+        context,
+        title: 'What is your ideal work structure?',
+        required: false,
+        instruction: 'Adjust the sliders to match your preferences, or tap Continue to keep the defaults.',
+      ),
+      SliderTheme(
+        data: SliderTheme.of(context).copyWith(
+          activeTrackColor: Xr.accent,
+          inactiveTrackColor: const Color(0x24FFFFFF),
+          thumbColor: Xr.accent,
+          overlayColor: Xr.accent.withValues(alpha: 0.16),
+          activeTickMarkColor: Colors.transparent,
+          inactiveTickMarkColor: Colors.transparent,
+          valueIndicatorColor: Xr.accent,
+          valueIndicatorTextStyle: const TextStyle(
+            fontFamily: Xr.font,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+          ),
+          trackHeight: 4,
+        ),
+        child: XrPanel(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _sliderBlock(
+                title: 'Flexibility',
+                valueLabel: _flexibilityLabel(_flexibility),
+                slider: Slider(
+                  value: _flexibility.toDouble(),
+                  min: 1,
+                  max: 10,
+                  divisions: 9,
+                  label: '$_flexibility',
+                  onChanged: (v) => setState(() => _flexibility = v.round()),
+                  onChangeEnd: (v) {
+                    unawaited(
+                      ExpansionAnalytics.log(
+                        'onboarding_work_structure_changed',
+                        sourceScreen: 'onboarding',
+                        extra: <String, Object?>{'axis': 'flexibility', 'value': v.round()},
+                      ),
+                    );
+                  },
                 ),
-                const SizedBox(height: 26),
-                SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    activeTrackColor: Ex.red,
-                    inactiveTrackColor: Ex.hairline,
-                    thumbColor: Colors.white,
-                    overlayColor: Ex.red.withValues(alpha: 0.16),
-                    activeTickMarkColor: Colors.transparent,
-                    inactiveTickMarkColor: Colors.transparent,
-                    valueIndicatorColor: Ex.red,
-                    valueIndicatorTextStyle: const TextStyle(
-                      fontFamily: Cosmic.fontFamily,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
-                    trackHeight: 3,
-                  ),
-                  child: ExGlassCard(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _sliderBlock(
-                          title: 'Flexibility',
-                          valueLabel: _flexibilityLabel(_flexibility),
-                          slider: Slider(
-                            value: _flexibility.toDouble(),
-                            min: 1,
-                            max: 10,
-                            divisions: 9,
-                            label: '$_flexibility',
-                            onChanged: (v) => setState(() => _flexibility = v.round()),
-                            onChangeEnd: (v) {
-                              unawaited(
-                                ExpansionAnalytics.log(
-                                  'onboarding_work_structure_changed',
-                                  sourceScreen: 'onboarding',
-                                  extra: <String, Object?>{'axis': 'flexibility', 'value': v.round()},
-                                ),
-                              );
-                            },
-                          ),
-                          minLabel: '1 -- Strict 9-5',
-                          maxLabel: '10 -- No set schedule',
-                        ),
-                        const SizedBox(height: 24),
-                        _sliderBlock(
-                          title: 'Weekly hours',
-                          valueLabel: '$_weeklyHours hours/week',
-                          slider: Slider(
-                            value: _weeklyHours.toDouble(),
-                            min: 20,
-                            max: 80,
-                            divisions: 12,
-                            label: '$_weeklyHours',
-                            onChanged: (v) => setState(() => _weeklyHours = (v / 5).round() * 5),
-                            onChangeEnd: (v) {
-                              unawaited(
-                                ExpansionAnalytics.log(
-                                  'onboarding_work_structure_changed',
-                                  sourceScreen: 'onboarding',
-                                  extra: <String, Object?>{'axis': 'weekly_hours', 'value': (v / 5).round() * 5},
-                                ),
-                              );
-                            },
-                          ),
-                          minLabel: '20 hours',
-                          maxLabel: '80 hours',
-                        ),
-                        const SizedBox(height: 24),
-                        _sliderBlock(
-                          title: 'Ownership',
-                          valueLabel: _ownershipLabel(_ownership),
-                          slider: Slider(
-                            value: _ownership.toDouble(),
-                            min: 1,
-                            max: 10,
-                            divisions: 9,
-                            label: '$_ownership',
-                            onChanged: (v) => setState(() => _ownership = v.round()),
-                            onChangeEnd: (v) {
-                              unawaited(
-                                ExpansionAnalytics.log(
-                                  'onboarding_work_structure_changed',
-                                  sourceScreen: 'onboarding',
-                                  extra: <String, Object?>{'axis': 'ownership', 'value': v.round()},
-                                ),
-                              );
-                            },
-                          ),
-                          minLabel: '1 -- Employee',
-                          maxLabel: '10 -- Company owner',
-                        ),
-                      ],
-                    ),
-                  ),
+                minLabel: '1 -- Strict 9-5',
+                maxLabel: '10 -- No set schedule',
+              ),
+              const XrHair(),
+              _sliderBlock(
+                title: 'Weekly hours',
+                valueLabel: '$_weeklyHours hours/week',
+                slider: Slider(
+                  value: _weeklyHours.toDouble(),
+                  min: 20,
+                  max: 80,
+                  divisions: 12,
+                  label: '$_weeklyHours',
+                  onChanged: (v) => setState(() => _weeklyHours = (v / 5).round() * 5),
+                  onChangeEnd: (v) {
+                    unawaited(
+                      ExpansionAnalytics.log(
+                        'onboarding_work_structure_changed',
+                        sourceScreen: 'onboarding',
+                        extra: <String, Object?>{'axis': 'weekly_hours', 'value': (v / 5).round() * 5},
+                      ),
+                    );
+                  },
                 ),
-              ],
-            ),
+                minLabel: '20 hours',
+                maxLabel: '80 hours',
+              ),
+              const XrHair(),
+              _sliderBlock(
+                title: 'Ownership',
+                valueLabel: _ownershipLabel(_ownership),
+                slider: Slider(
+                  value: _ownership.toDouble(),
+                  min: 1,
+                  max: 10,
+                  divisions: 9,
+                  label: '$_ownership',
+                  onChanged: (v) => setState(() => _ownership = v.round()),
+                  onChangeEnd: (v) {
+                    unawaited(
+                      ExpansionAnalytics.log(
+                        'onboarding_work_structure_changed',
+                        sourceScreen: 'onboarding',
+                        extra: <String, Object?>{'axis': 'ownership', 'value': v.round()},
+                      ),
+                    );
+                  },
+                ),
+                minLabel: '1 -- Employee',
+                maxLabel: '10 -- Company owner',
+              ),
+            ],
           ),
         ),
-        _navBar(),
-      ],
-    );
+      ),
+      _navBar(),
+    ]);
   }
 
   Widget _buildStepProfileLinks(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _stepHeader(
-                  context,
-                  title: 'Profile links & visibility',
-                  required: false,
-                  instruction: 'Add your social media and portfolio links, or leave them blank.',
-                ),
-                const SizedBox(height: 26),
-                ExGlassCard(
-                  padding: const EdgeInsets.fromLTRB(16, 18, 16, 4),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _labeledField('LinkedIn URL', _linkedin),
-                      _labeledField('Portfolio URL', _portfolio),
-                      _labeledField('Instagram', _instagram),
-                      _labeledField('Facebook', _facebook),
-                      _labeledField('TikTok', _tiktok),
-                    ],
-                  ),
-                ),
-                _errorBanner(),
-              ],
-            ),
-          ),
-        ),
-        _navBar(nextLabel: 'Complete profile', onNext: _saveFull),
-      ],
-    );
-  }
-
-  /// AppOnboarding section head ("I can offer") — 11/600, .24em, uppercase,
-  /// `rgba(255,255,255,.85)`.
-  static const TextStyle _sectionStyle = TextStyle(
-    fontFamily: Cosmic.fontFamily,
-    fontSize: 11,
-    height: 1.3,
-    fontWeight: FontWeight.w600,
-    letterSpacing: 2.64,
-    color: Color(0xD9FFFFFF),
-  );
-
-  /// Body copy next to the checkboxes — 13/1.5 white.
-  static const TextStyle _bodyText = TextStyle(
-    fontFamily: Cosmic.fontFamily,
-    fontSize: 13,
-    height: 1.5,
-    color: Colors.white,
-  );
-
-  Widget _sectionHeading(String label) => Text(label.toUpperCase(), style: _sectionStyle);
-
-  /// Section label with a red `*` when required, "(optional)" otherwise.
-  Widget _fieldLabel(BuildContext context, String label, {required bool required}) {
-    return Text.rich(
-      TextSpan(
-        text: label.toUpperCase(),
-        style: _sectionStyle,
-        children: [
-          if (required)
-            const TextSpan(
-              text: ' *',
-              style: TextStyle(color: Ex.live, fontWeight: FontWeight.w700),
-            )
-          else
-            TextSpan(text: '  (optional)', style: Ex.meta.copyWith(fontSize: 11, letterSpacing: 0)),
-        ],
+    return _page([
+      _stepHeader(
+        context,
+        title: 'Profile links & visibility',
+        required: false,
+        instruction: 'Add your social media and portfolio links, or leave them blank.',
       ),
-    );
+      _labeledField('LinkedIn URL', _linkedin, keyboardType: TextInputType.url),
+      _labeledField('Portfolio URL', _portfolio, keyboardType: TextInputType.url),
+      _labeledField('Instagram', _instagram),
+      _labeledField('Facebook', _facebook),
+      _labeledField('TikTok', _tiktok),
+      _navBar(nextLabel: 'Complete profile', onNext: _saveFull),
+    ]);
   }
 
-  /// Label-over-underline field (the AppSignIn / AppEnterCode field), with a
-  /// red `*` on required labels and a red "Required" once Continue was tried.
-  Widget _labeledField(String label, TextEditingController c, {int maxLines = 1, bool required = false}) {
-    final missing = required && _showFieldErrors() && c.text.trim().isEmpty;
-    const line = UnderlineInputBorder(borderSide: BorderSide(color: Ex.hairline, width: 1.5));
-    const errorLine = UnderlineInputBorder(borderSide: BorderSide(color: Ex.live, width: 1.5));
+  /// `.lbl` with an accent `*` when required, "(optional)" otherwise.
+  Widget _fieldLabel(String label, {required bool required, bool showOptional = true}) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text.rich(
-            TextSpan(
-              text: label.toUpperCase(),
-              style: Ex.eyebrow.copyWith(color: Ex.muted),
-              children: [
-                if (required)
-                  const TextSpan(
-                    text: ' *',
-                    style: TextStyle(color: Ex.live, fontWeight: FontWeight.w700),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 6),
-          TextField(
-            controller: c,
-            maxLines: maxLines,
-            keyboardType: maxLines > 1 ? TextInputType.multiline : TextInputType.text,
-            // Rebuild so a field's red "Required" clears as soon as it is filled.
-            onChanged: missing ? (_) => setState(() {}) : null,
-            cursorColor: Ex.gold,
-            style: const TextStyle(
-              fontFamily: Cosmic.fontFamily,
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-              color: Colors.white,
-            ),
-            decoration: InputDecoration(
-              filled: false,
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(vertical: 12),
-              border: line,
-              enabledBorder: line,
-              focusedBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Colors.white, width: 1.5)),
-              errorBorder: errorLine,
-              focusedErrorBorder: errorLine,
-              errorText: missing ? 'Required' : null,
-              errorStyle: Ex.meta.copyWith(color: Ex.live, fontSize: 11),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Pill at the top of every step saying whether it can be skipped.
-class _RequirementBadge extends StatelessWidget {
-  const _RequirementBadge({required this.required});
-
-  final bool required;
-
-  @override
-  Widget build(BuildContext context) {
-    final fg = required ? Colors.white : Ex.muted;
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        height: 26,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: required ? Ex.red : Colors.transparent,
-          borderRadius: const BorderRadius.all(Radius.circular(999)),
-          border: Border.all(color: required ? Ex.red : const Color(0xFF4A4A4A)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+      padding: const EdgeInsets.only(top: 16, bottom: 7),
+      child: Text.rich(
+        TextSpan(
+          text: label.toUpperCase(),
+          style: Xr.label,
           children: [
-            Icon(required ? Icons.priority_high_rounded : Icons.skip_next_rounded, size: 13, color: fg),
-            const SizedBox(width: 4),
-            Text(
-              required ? 'REQUIRED STEP' : 'OPTIONAL STEP',
-              style: TextStyle(
-                fontFamily: Cosmic.fontFamily,
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 2.2,
-                color: fg,
+            if (required)
+              const TextSpan(text: ' *', style: TextStyle(color: Xr.accentText, fontWeight: FontWeight.w700))
+            else if (showOptional)
+              const TextSpan(
+                text: '  (optional)',
+                style: TextStyle(fontWeight: FontWeight.w300, fontStyle: FontStyle.italic, letterSpacing: 0, color: Xr.faint),
               ),
-            ),
           ],
         ),
       ),
     );
   }
+
+  /// `.lbl` + `.inp` / `.ta`, with an accent `*` on required labels and a
+  /// "Required" error once Continue was tried.
+  Widget _labeledField(
+    String label,
+    TextEditingController c, {
+    int maxLines = 1,
+    bool required = false,
+    TextInputType? keyboardType,
+  }) {
+    final missing = required && _showFieldErrors() && c.text.trim().isEmpty;
+    final multiline = maxLines > 1;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _fieldLabel(label, required: required, showOptional: false),
+        TextField(
+          controller: c,
+          minLines: multiline ? maxLines : 1,
+          maxLines: maxLines,
+          keyboardType: multiline ? TextInputType.multiline : (keyboardType ?? TextInputType.text),
+          textCapitalization: keyboardType == TextInputType.url ? TextCapitalization.none : TextCapitalization.sentences,
+          // Rebuild so a field's "Required" clears as soon as it is filled.
+          onChanged: missing ? (_) => setState(() {}) : null,
+          cursorColor: Xr.accent,
+          style: multiline
+              ? const TextStyle(fontFamily: Xr.font, fontSize: 14, fontWeight: FontWeight.w300, color: Colors.white)
+              : Xr.input,
+          decoration: XrInput.decoration(multiline: multiline).copyWith(errorText: missing ? 'Required' : null),
+        ),
+      ],
+    );
+  }
 }
 
-/// AppOnboarding choice pill: 40px, 13/600, `#4a4a4a` outline when off,
-/// filled with [activeColor] (black text) when on. Long labels wrap.
-class _ChoicePill extends StatelessWidget {
-  const _ChoicePill({
+/// `.roletile` — 16 radius, 128 min tall, icon over a centred 12.5/500 label;
+/// `.on` is the accent border with a red wash and glow. Announced as a
+/// checkbox named by its label.
+class _RoleTile extends StatelessWidget {
+  const _RoleTile({
+    required this.icon,
     required this.label,
     required this.selected,
-    required this.activeColor,
+    required this.onTap,
+    required this.semanticsLabel,
+    this.missing = false,
+  });
+
+  final String icon;
+  final Widget label;
+  final bool selected;
+  final VoidCallback onTap;
+  final String semanticsLabel;
+
+  /// Required and left unticked after Continue — alert border.
+  final bool missing;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = BorderRadius.circular(Xr.rChip);
+    final border = selected ? Xr.accent : missing ? Xr.alert : const Color(0x1FFFFFFF);
+    return Semantics(
+      container: true,
+      enabled: true,
+      checked: selected,
+      label: semanticsLabel,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        constraints: const BoxConstraints(minHeight: 128),
+        decoration: BoxDecoration(
+          color: selected ? null : const Color(0x0DFFFFFF),
+          gradient: selected ? Xr.linear(160, const [Color(0x4DE41A28), Color(0x0DE41A28)]) : null,
+          borderRadius: r,
+          border: Border.all(color: border),
+          boxShadow: selected
+              ? const [BoxShadow(color: Color(0xE6E41A28), blurRadius: 30, offset: Offset(0, 10), spreadRadius: -14)]
+              : const [],
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: r,
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  XrIcon(icon, size: 30, stroke: 1.5, color: Xr.accentText),
+                  const SizedBox(height: 12),
+                  DefaultTextStyle(
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontFamily: Xr.font, fontSize: 12.5, height: 1.35, fontWeight: FontWeight.w500, color: Colors.white),
+                    child: label,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// `.tag` choice (the mockup's skill-tag look, with a tick when on);
+/// announced as a checkbox, or a radio for single-choice groups.
+class _ChoiceTag extends StatelessWidget {
+  const _ChoiceTag({
+    required this.label,
+    required this.selected,
     required this.onTap,
     this.radio = false,
   });
 
   final String label;
   final bool selected;
-  final Color activeColor;
   final VoidCallback onTap;
 
   /// Single-choice group (announced as a radio rather than a checkbox).
@@ -1708,134 +1576,48 @@ class _ChoicePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const shape = RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(20)));
     return Semantics(
       container: true,
-      // Checkbox (or radio, for single-choice groups) named by its label —
-      // the same role and name the old CheckboxListTile / RadioListTile had.
       enabled: true,
       checked: selected,
       inMutuallyExclusiveGroup: radio,
       label: label,
       onTap: onTap,
       excludeSemantics: true,
-      child: Material(
-        color: selected ? activeColor : Colors.transparent,
-        shape: shape.copyWith(side: BorderSide(color: selected ? activeColor : const Color(0xFF4A4A4A))),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 40),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontFamily: Cosmic.fontFamily,
-                  fontSize: 13,
-                  height: 1.3,
-                  fontWeight: FontWeight.w600,
-                  color: selected ? Colors.black : Colors.white,
-                ),
-              ),
-            ),
-          ),
-        ),
+      child: XrTag(
+        label,
+        on: selected,
+        onTap: onTap,
+        leading: selected ? const XrIcon('check', size: 12, stroke: 2.6, color: Colors.white) : null,
       ),
     );
   }
 }
 
-/// Checkbox in the board palette: red when ticked, muted outline when not.
-class _BoardCheckbox extends StatelessWidget {
-  const _BoardCheckbox({required this.value, required this.onChanged});
+/// A read-only value in the `.inp` shape (signed-in email, provisioned
+/// cohort ID); not editable here.
+class _ReadOnlyBox extends StatelessWidget {
+  const _ReadOnlyBox({required this.value});
 
-  final bool value;
-  final ValueChanged<bool?> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Checkbox(
-      value: value,
-      onChanged: onChanged,
-      activeColor: Ex.red,
-      checkColor: Colors.white,
-      side: const BorderSide(color: Ex.muted, width: 1.5),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(4))),
-    );
-  }
-}
-
-/// The signed-in email in the underline-field shape; not editable here.
-class _ReadOnlyUnderline extends StatelessWidget {
-  const _ReadOnlyUnderline({required this.label, required this.value});
-
-  final String label;
   final String value;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(label.toUpperCase(), style: Ex.eyebrow.copyWith(color: Ex.muted)),
-        const SizedBox(height: 6),
-        Container(
-          height: 44,
-          alignment: Alignment.centerLeft,
-          decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: Ex.hairline, width: 1.5)),
-          ),
-          child: Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontFamily: Cosmic.fontFamily,
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-              color: Ex.muted,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-enum _DotState { done, active, upcoming }
-
-/// Step dot: white with a black tick when done, red when current, a
-/// `#4a4a4a` ring when still to come.
-class _StepDot extends StatelessWidget {
-  const _StepDot({required this.state, required this.label});
-
-  final _DotState state;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final (Color bg, Color border, Color fg) = switch (state) {
-      _DotState.done => (Colors.white, Colors.white, Colors.black),
-      _DotState.active => (Ex.red, Ex.red, Colors.white),
-      _DotState.upcoming => (Colors.transparent, const Color(0xFF4A4A4A), Ex.muted),
-    };
     return Container(
-      width: 24,
-      height: 24,
-      alignment: Alignment.center,
+      constraints: const BoxConstraints(minHeight: 48),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      alignment: Alignment.centerLeft,
       decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: bg,
-        border: Border.all(color: border),
+        color: const Color(0x0DFFFFFF),
+        borderRadius: BorderRadius.circular(Xr.rCtl),
+        border: Border.all(color: const Color(0x2EFFFFFF)),
       ),
-      child: state == _DotState.done
-          ? Icon(Icons.check_rounded, size: 14, color: fg)
-          : Text(
-              label,
-              style: TextStyle(fontFamily: Cosmic.fontFamily, fontSize: 11, fontWeight: FontWeight.w600, color: fg),
-            ),
+      child: Text(
+        value,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: Xr.input.copyWith(color: Xr.muted),
+      ),
     );
   }
 }

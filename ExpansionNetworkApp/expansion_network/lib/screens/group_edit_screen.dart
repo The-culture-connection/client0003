@@ -5,10 +5,12 @@ import 'package:go_router/go_router.dart';
 import '../data/group_categories.dart';
 import '../models/group_thread_firestore.dart';
 import '../services/group_thread_repository.dart';
-import '../theme/app_theme.dart';
+import '../theme/expansion_redesign.dart';
 import '../utils/staff_claims.dart';
 
 /// Edit community metadata (`groups_mobile`). Creator or staff (custom claims) only.
+///
+/// Styled after the Expansion redesign mockup's form (`VIEWS.jobForm`).
 class GroupEditScreen extends StatefulWidget {
   const GroupEditScreen({required this.groupId, super.key});
 
@@ -28,6 +30,8 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
   bool _seeded = false;
   bool _saving = false;
   bool _deleting = false;
+
+  static const _statuses = ['Open', 'Closed'];
 
   @override
   void didUpdateWidget(covariant GroupEditScreen oldWidget) {
@@ -72,7 +76,7 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
         status: _status,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Saved.')));
+      showXrToast(context, 'Saved.');
       context.pop();
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
@@ -82,19 +86,29 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
   }
 
   Future<void> _delete() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete community?'),
-        content: const Text(
-          'This permanently removes the group and all threads and comments. This cannot be undone.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            child: const Text('Delete'),
+    final ok = await showXrSheet<bool>(
+      context,
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Delete community?', style: Xr.h2),
+          const SizedBox(height: 8),
+          const Text(
+            'This permanently removes the group and all threads and comments. This cannot be undone.',
+            style: Xr.bodyText,
+          ),
+          const SizedBox(height: 22),
+          Row(
+            children: [
+              Expanded(
+                child: XrPill(label: 'Cancel', kind: XrPillKind.ghost, block: true, onPressed: () => Navigator.pop(ctx, false)),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: XrPill(label: 'Delete', block: true, onPressed: () => Navigator.pop(ctx, true)),
+              ),
+            ],
           ),
         ],
       ),
@@ -105,12 +119,25 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
       await _repo.deleteGroup(widget.groupId);
       if (!mounted) return;
       context.go('/groups');
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Community deleted.')));
+      showXrToast(context, 'Community deleted.');
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
     } finally {
       if (mounted) setState(() => _deleting = false);
     }
+  }
+
+  /// Field page with the close bar; [children] follow it.
+  Widget _page(List<Widget> children) {
+    return XrPage(
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40 + MediaQuery.paddingOf(context).bottom),
+        children: [
+          const XrBackBar(title: 'Edit community', backIcon: 'x'),
+          ...children,
+        ],
+      ),
+    );
   }
 
   @override
@@ -120,21 +147,10 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
       builder: (context, snap) {
         final g = snap.data;
         if (snap.connectionState == ConnectionState.waiting && g == null) {
-          return Scaffold(
-            backgroundColor: Colors.transparent,
-            appBar: AppBar(
-              backgroundColor: Colors.transparent,
-              foregroundColor: AppColors.foreground,
-              title: const Text('Edit community'),
-            ),
-            body: const Center(child: CircularProgressIndicator(color: AppColors.primary)),
-          );
+          return _page(const [XrLoading()]);
         }
         if (g == null) {
-          return Scaffold(
-            appBar: AppBar(title: const Text('Edit community')),
-            body: const Center(child: Text('Group not found.')),
-          );
+          return _page(const [XrEmpty('Group not found.')]);
         }
         _seedFrom(g);
 
@@ -143,129 +159,59 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
           future: canManageMobileGroup(uid: uid, createdBy: g.createdBy),
           builder: (context, permSnap) {
             if (permSnap.connectionState != ConnectionState.done) {
-              return Scaffold(
-                backgroundColor: Colors.transparent,
-                appBar: AppBar(
-                  backgroundColor: Colors.transparent,
-                  foregroundColor: AppColors.foreground,
-                  title: const Text('Edit community'),
-                ),
-                body: const Center(child: CircularProgressIndicator(color: AppColors.primary)),
-              );
+              return _page(const [XrLoading()]);
             }
             if (permSnap.data != true) {
-              return Scaffold(
-                appBar: AppBar(title: const Text('Edit community')),
-                body: const Center(child: Text('You do not have permission to edit this community.')),
-              );
+              return _page(const [XrEmpty('You do not have permission to edit this community.')]);
             }
-            return Scaffold(
-              backgroundColor: Colors.transparent,
-              appBar: AppBar(
-                backgroundColor: Colors.transparent,
-                foregroundColor: AppColors.foreground,
-                title: const Text('Edit community'),
+            final busy = _saving || _deleting;
+            return _page([
+              const Text(
+                'Edit your community',
+                style: TextStyle(fontFamily: Xr.font, fontSize: 24, height: 1.15, fontWeight: FontWeight.w600, color: Colors.white),
               ),
-              body: ListView(
-                padding: const EdgeInsets.all(20),
+              const SizedBox(height: 6),
+              const Text('* Required.', style: Xr.captionPlain),
+              const XrLabel('Community name *'),
+              XrInput(controller: _name, textCapitalization: TextCapitalization.words),
+              const XrLabel('Category'),
+              XrTags(
                 children: [
-                  TextField(
-                    controller: _name,
-                    style: const TextStyle(color: AppColors.foreground),
-                    decoration: const InputDecoration(
-                      labelText: 'Community name',
-                      filled: true,
-                      fillColor: AppColors.secondary,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  DropdownButtonFormField<String?>(
-                    // ignore: deprecated_member_use
-                    value: _category,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Category',
-                      filled: true,
-                      fillColor: AppColors.secondary,
-                    ),
-                    items: [
-                      const DropdownMenuItem<String?>(
-                        value: null,
-                        child: Text('None'),
-                      ),
-                      ...kGroupCategories.map(
-                        (c) => DropdownMenuItem<String?>(value: c, child: Text(c)),
-                      ),
-                    ],
-                    onChanged: (v) => setState(() => _category = v),
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _description,
-                    maxLines: 4,
-                    style: const TextStyle(color: AppColors.foreground),
-                    decoration: const InputDecoration(
-                      labelText: 'About',
-                      filled: true,
-                      fillColor: AppColors.secondary,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _rules,
-                    maxLines: 4,
-                    style: const TextStyle(color: AppColors.foreground),
-                    decoration: const InputDecoration(
-                      labelText: 'Rules',
-                      filled: true,
-                      fillColor: AppColors.secondary,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text('Access', style: TextStyle(color: AppColors.mutedForeground, fontSize: 12)),
-                  const SizedBox(height: 8),
-                  SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(value: 'Open', label: Text('Open'), icon: Icon(Icons.lock_open, size: 18)),
-                      ButtonSegment(value: 'Closed', label: Text('Closed'), icon: Icon(Icons.lock_outline, size: 18)),
-                    ],
-                    selected: {_status},
-                    onSelectionChanged: (s) => setState(() => _status = s.first),
-                  ),
-                  const SizedBox(height: 28),
-                  FilledButton(
-                    onPressed: (_saving || _deleting) ? null : _save,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      minimumSize: const Size(double.infinity, 48),
-                    ),
-                    child: _saving
-                        ? const SizedBox(
-                            height: 22,
-                            width: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.onPrimary),
-                          )
-                        : const Text('Save changes'),
-                  ),
-                  const SizedBox(height: 16),
-                  OutlinedButton(
-                    onPressed: (_saving || _deleting) ? null : _delete,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.red,
-                      side: const BorderSide(color: Colors.red),
-                      minimumSize: const Size(double.infinity, 48),
-                    ),
-                    child: _deleting
-                        ? const SizedBox(
-                            height: 22,
-                            width: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.red),
-                          )
-                        : const Text('Delete community'),
-                  ),
+                  for (final c in kGroupCategories)
+                    XrTag(c, on: _category == c, onTap: () => setState(() => _category = _category == c ? null : c)),
                 ],
               ),
-            );
+              const XrLabel('About'),
+              XrTextArea(controller: _description, minLines: 4, maxLines: 8),
+              const XrLabel('Rules'),
+              XrTextArea(controller: _rules, minLines: 4, maxLines: 8),
+              const XrLabel('Access'),
+              XrSegments(
+                labels: _statuses,
+                index: _statuses.indexOf(_status),
+                onSelect: (i) => setState(() => _status = _statuses[i]),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _status == 'Open' ? 'Anyone signed in can join.' : 'People request to join and an admin approves them.',
+                style: Xr.captionPlain,
+              ),
+              const SizedBox(height: 26),
+              XrPill(
+                label: 'Save changes',
+                block: true,
+                busy: _saving,
+                onPressed: busy ? null : _save,
+              ),
+              const SizedBox(height: 12),
+              XrPill(
+                label: 'Delete community',
+                kind: XrPillKind.ghost,
+                block: true,
+                busy: _deleting,
+                onPressed: busy ? null : _delete,
+              ),
+            ]);
           },
         );
       },

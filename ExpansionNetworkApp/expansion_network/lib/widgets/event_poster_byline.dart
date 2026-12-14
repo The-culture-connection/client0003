@@ -1,13 +1,15 @@
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../profile/profile_utils.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/app_theme.dart';
+import '../theme/expansion_redesign.dart';
 import 'user_profile_modal.dart';
-import '../theme/cosmic_content.dart';
 
-/// “Posted by” with avatar + name; tap opens [showUserProfileModal] for [userId].
+/// The event's poster as the redesign's Hosts `.chip`: avatar, name,
+/// "Organizer", and a ghost **Message** pill for other members. Tapping the
+/// chip opens [showUserProfileModal] for [userId].
 class EventPosterByline extends StatelessWidget {
   const EventPosterByline({
     super.key,
@@ -21,78 +23,68 @@ class EventPosterByline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (userId.isEmpty) return const SizedBox.shrink();
+    final me = FirebaseAuth.instance.currentUser?.uid;
     final repo = UserProfileRepository();
-    final radius = dense ? 18.0 : 22.0;
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Text(
-          'Posted by',
-          style: TextStyle(
-            fontSize: dense ? 12 : 13,
-            color: AppColors.mutedForeground,
-            fontWeight: FontWeight.w500,
-          ),
+    return Semantics(
+      label: 'Posted by',
+      child: XrChip(
+        onTap: () => showUserProfileModal(context, userId: userId),
+        child: FutureBuilder<Map<String, dynamic>?>(
+          future: repo.getUserDoc(userId),
+          builder: (context, snap) {
+            final d = snap.data;
+            final name = d != null
+                ? profileDisplayName(d)
+                : (snap.connectionState == ConnectionState.waiting ? '…' : 'Member');
+            final photoUrl = d != null ? profileString(d['photo_url']) : null;
+            return EventHostChipRow(
+              avatar: XrAvatar(photoUrl: photoUrl, name: name, seed: userId, size: XrAvatarSize.sm),
+              name: name,
+              action: (me != null && userId != me)
+                  ? XrPill(
+                      label: 'Message',
+                      kind: XrPillKind.ghost,
+                      small: true,
+                      onPressed: () => context.push('/messages/direct/$userId'),
+                    )
+                  : null,
+            );
+          },
         ),
+      ),
+    );
+  }
+}
+
+/// Contents of the Hosts `.chip row`: avatar, name over "Organizer", action.
+class EventHostChipRow extends StatelessWidget {
+  const EventHostChipRow({super.key, required this.avatar, required this.name, this.action});
+  final Widget avatar;
+  final String name;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        avatar,
         const SizedBox(width: 10),
         Expanded(
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: () => showUserProfileModal(context, userId: userId),
-              borderRadius: Cosmic.chipRadius,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-                child: FutureBuilder<Map<String, dynamic>?>(
-                  future: repo.getUserDoc(userId),
-                  builder: (context, snap) {
-                    final d = snap.data;
-                    final name = d != null
-                        ? profileDisplayName(d)
-                        : (snap.connectionState == ConnectionState.waiting ? '…' : 'Member');
-                    final photoUrl = d != null ? profileString(d['photo_url']) : null;
-                    final initials = d != null ? profileInitials(d) : '?';
-
-                    return Row(
-                      children: [
-                        CircleAvatar(
-                          radius: radius,
-                          backgroundColor: AppColors.primary,
-                          backgroundImage:
-                              photoUrl != null ? CachedNetworkImageProvider(photoUrl) : null,
-                          child: photoUrl == null
-                              ? Text(
-                                  initials,
-                                  style: TextStyle(
-                                    fontSize: radius * 0.55,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.onPrimary,
-                                  ),
-                                )
-                              : null,
-                        ),
-                        SizedBox(width: dense ? 10 : 12),
-                        Expanded(
-                          child: Text(
-                            name,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w600,
-                              fontSize: dense ? 14 : 15,
-                              color: AppColors.foreground,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontFamily: Xr.font, fontSize: 13, fontWeight: FontWeight.w500, color: Colors.white),
               ),
-            ),
+              const Text('Organizer', style: Xr.captionPlain),
+            ],
           ),
         ),
+        if (action != null) ...[const SizedBox(width: 10), action!],
       ],
     );
   }

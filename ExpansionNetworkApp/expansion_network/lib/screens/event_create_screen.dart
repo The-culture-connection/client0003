@@ -11,7 +11,7 @@ import '../services/events_repository.dart';
 import '../services/user_profile_repository.dart';
 import '../theme/app_theme.dart';
 import '../utils/content_suspension.dart';
-import '../theme/cosmic_content.dart';
+import '../theme/expansion_redesign.dart';
 
 class EventCreateScreen extends StatefulWidget {
   const EventCreateScreen({super.key});
@@ -218,11 +218,7 @@ class _EventCreateScreenState extends State<EventCreateScreen> {
       );
       await ExpansionAnalytics.log('event_create_succeeded', sourceScreen: 'event_create');
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Submitted. You’ll see it on Events once it’s reviewed in Digital Curriculum.'),
-        ),
-      );
+      showXrToast(context, 'Submitted. You’ll see it on Events once it’s reviewed in Digital Curriculum.');
       context.go('/feed');
     } catch (e) {
       unawaited(
@@ -243,228 +239,154 @@ class _EventCreateScreenState extends State<EventCreateScreen> {
   @override
   Widget build(BuildContext context) {
     if (_contentSuspended) {
-      return Scaffold(
-        body: Column(
-          children: [
-            Material(
-              color: Color(0xE6000000),
-              child: SafeArea(
-                bottom: false,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.arrow_back),
-                        onPressed: () => context.pop(),
-                      ),
-                      Text(
-                        'Create Event',
-                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w500),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const Expanded(
-              child: Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text(
-                    kContentSuspendedUserMessage,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: AppColors.mutedForeground, height: 1.4),
-                  ),
-                ),
-              ),
-            ),
-          ],
+      return XrPage(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              XrBackBar(title: 'Create event', backIcon: 'x', onBack: () => context.pop()),
+              const XrEmpty(kContentSuspendedUserMessage),
+            ],
+          ),
         ),
       );
     }
 
     final dateLabel = _eventDate == null
-        ? 'Pick date (required)'
+        ? 'Pick date'
         : MaterialLocalizations.of(context).formatMediumDate(_eventDate!);
     final timeLabel = _eventTime == null ? 'Pick time' : _formatTime(context, _eventTime!);
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
-    return Scaffold(
-      body: Column(
-        children: [
-          Material(
-            color: Color(0xE6000000),
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back),
-                      onPressed: () => context.pop(),
-                    ),
-                    Text(
-                      'Create Event',
-                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w500),
+    return XrPage(
+      child: Form(
+        key: _formKey,
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, 40 + bottomInset),
+          children: [
+            XrBackBar(title: 'Create event', backIcon: 'x', onBack: () => context.pop()),
+            const Text('Let’s create your event', style: TextStyle(fontFamily: Xr.font, fontSize: 24, height: 1.15, fontWeight: FontWeight.w600, color: Colors.white)),
+            const SizedBox(height: 6),
+            const Text(
+              '* Required. Your event is reviewed in Digital Curriculum and visible to all members once published.',
+              style: Xr.captionPlain,
+            ),
+            const XrLabel('Event title *'),
+            XrInput(
+              controller: _title,
+              hint: 'Event title',
+              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+            ),
+            const XrLabel('Date & time *'),
+            Row(
+              children: [
+                Expanded(child: _PickerBox(icon: 'cal', label: dateLabel, empty: _eventDate == null, onTap: _pickDate)),
+                const SizedBox(width: 10),
+                Expanded(child: _PickerBox(icon: 'clock', label: timeLabel, empty: _eventTime == null, onTap: _pickTime)),
+              ],
+            ),
+            const SizedBox(height: 7),
+            const Text('Events must start at least 72 hours from now.', style: Xr.captionPlain),
+            const XrLabel('Format'),
+            XrSegments(
+              labels: const ['In person', 'Online'],
+              index: _online ? 1 : 0,
+              onSelect: (i) => setState(() => _online = i == 1),
+            ),
+            XrLabel(_online ? 'Link or how to join *' : 'Location *'),
+            XrInput(
+              key: ValueKey(_online),
+              controller: _location,
+              hint: _online ? 'e.g. Zoom link, Google Meet, or platform name' : 'Address or venue',
+              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+            ),
+            const XrLabel('Description *'),
+            XrTextArea(
+              controller: _description,
+              hint: 'What should members know?',
+              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+            ),
+            const XrLabel('Flyer'),
+            XrChip(
+              onTap: _submitting ? null : _pickFlyer,
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                children: [
+                  const XrIcon('image', size: 28, color: Xr.muted),
+                  const SizedBox(height: 8),
+                  Text(
+                    _pickedFlyer == null ? 'Tap to add a flyer (optional)' : _pickedFlyer!.name,
+                    textAlign: TextAlign.center,
+                    style: Xr.strongSmall.copyWith(fontSize: 13),
+                  ),
+                  const SizedBox(height: 2),
+                  const Text('PNG, JPG up to 10MB', style: Xr.captionPlain),
+                  if (_pickedFlyer != null) ...[
+                    const SizedBox(height: 12),
+                    XrPill(
+                      label: 'Remove image',
+                      kind: XrPillKind.ghost,
+                      small: true,
+                      onPressed: _submitting ? null : () => setState(() => _pickedFlyer = null),
                     ),
                   ],
-                ),
-              ),
-            ),
-          ),
-          const Divider(height: 1, color: AppColors.border),
-          Expanded(
-            child: Form(
-              key: _formKey,
-              child: ListView(
-                padding: const EdgeInsets.all(24),
-                children: [
-                  TextFormField(
-                    controller: _title,
-                    decoration: const InputDecoration(labelText: 'Event Title'),
-                    validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _pickDate,
-                          icon: const Icon(Icons.calendar_today_outlined, size: 18),
-                          label: Text(dateLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.foreground,
-                            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
-                            side: const BorderSide(color: AppColors.border),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: _pickTime,
-                          icon: const Icon(Icons.schedule, size: 18),
-                          label: Text(timeLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AppColors.primary,
-                            foregroundColor: AppColors.onPrimary,
-                            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Date and time are required. Events must start at least 72 hours from now.',
-                    style: TextStyle(fontSize: 12, color: AppColors.mutedForeground),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text('Format', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
-                  const SizedBox(height: 8),
-                  SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment<bool>(
-                        value: false,
-                        label: Text('In person'),
-                        icon: Icon(Icons.place_outlined, size: 18),
-                      ),
-                      ButtonSegment<bool>(
-                        value: true,
-                        label: Text('Online'),
-                        icon: Icon(Icons.videocam_outlined, size: 18),
-                      ),
-                    ],
-                    selected: {_online},
-                    onSelectionChanged: (s) {
-                      final v = s.contains(true);
-                      setState(() => _online = v);
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: _location,
-                    decoration: InputDecoration(
-                      labelText: _online ? 'Link or how to join' : 'Location',
-                      hintText: _online ? 'e.g. Zoom link, Google Meet, or platform name' : 'Address or venue',
-                    ),
-                    validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: _description,
-                    decoration: const InputDecoration(labelText: 'Description'),
-                    maxLines: 4,
-                    validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                  ),
-                  const SizedBox(height: 24),
-                  Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: _submitting ? null : _pickFlyer,
-                      borderRadius: Cosmic.chipRadius,
-                      child: Container(
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: AppColors.border, style: BorderStyle.solid),
-                          borderRadius: Cosmic.chipRadius,
-                        ),
-                        child: Column(
-                          children: [
-                            Icon(Icons.cloud_upload_outlined, size: 36, color: AppColors.mutedForeground),
-                            const SizedBox(height: 8),
-                            Text(
-                              _pickedFlyer == null ? 'Tap to add flyer (optional)' : _pickedFlyer!.name,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(color: AppColors.foreground, fontSize: 13),
-                            ),
-                            const Text('PNG, JPG up to 10MB', style: TextStyle(color: AppColors.mutedForeground, fontSize: 11)),
-                            if (_pickedFlyer != null) ...[
-                              const SizedBox(height: 12),
-                              TextButton(
-                                onPressed: _submitting ? null : () => setState(() => _pickedFlyer = null),
-                                child: const Text('Remove image'),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFF8E1),
-                      border: Border.all(color: const Color(0xFFFFE082)),
-                      borderRadius: Cosmic.chipRadius,
-                    ),
-                    child: const Text(
-                      'Your event will be submitted for review in Digital Curriculum and will be visible to all members once published.',
-                      style: TextStyle(fontSize: 13, color: Color(0xFF5D4037)),
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      minimumSize: const Size.fromHeight(48),
-                    ),
-                    onPressed: _submitting ? null : _submit,
-                    child: _submitting
-                        ? const SizedBox(
-                            height: 22,
-                            width: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.onPrimary),
-                          )
-                        : const Text('Submit for Approval'),
-                  ),
                 ],
               ),
             ),
+            const SizedBox(height: 26),
+            XrPill(
+              label: 'Submit for approval',
+              block: true,
+              busy: _submitting,
+              onPressed: _submitting ? null : _submit,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A tap-to-pick field drawn as an `.inp` (date / time pickers).
+class _PickerBox extends StatelessWidget {
+  const _PickerBox({required this.icon, required this.label, required this.empty, required this.onTap});
+  final String icon;
+  final String label;
+  final bool empty;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = BorderRadius.circular(Xr.rCtl);
+    return Semantics(
+      button: true,
+      label: label,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: r,
+          onTap: onTap,
+          child: Container(
+            height: 48,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(color: const Color(0x0DFFFFFF), borderRadius: r, border: Border.all(color: const Color(0x2EFFFFFF))),
+            child: Row(
+              children: [
+                XrIcon(icon, size: 16, color: empty ? Xr.muted : Xr.accentText),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: empty ? Xr.input.copyWith(fontWeight: FontWeight.w300, color: Xr.muted) : Xr.input,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ],
+        ),
       ),
     );
   }

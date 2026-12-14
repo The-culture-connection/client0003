@@ -10,21 +10,18 @@ import '../models/explore_skill_listing.dart';
 import '../models/network_member_hit.dart';
 import '../services/explore_listings_repository.dart';
 import '../services/user_profile_repository.dart';
-import '../theme/app_theme.dart';
-import '../theme/cosmic.dart';
-import '../theme/expansion_board.dart';
-import '../utils/content_action_guard.dart';
+import '../theme/expansion_redesign.dart';
 import '../utils/relative_time.dart';
-import '../widgets/expansion_compose_fab.dart';
-import '../widgets/poster_profile_avatar.dart';
 import '../widgets/user_profile_modal.dart';
 
-/// Discover jobs (Firestore), skills (Firestore), and **Network Search** (`users` by name).
+/// Explore tab — `VIEWS.explore` of the Expansion redesign mockup: headline,
+/// search, People / Skills / Jobs segments, then member rows (`.list-row`),
+/// skill cards (`.w-skill`) or job cards (`.w-job`). Tapping a card opens the
+/// listing detail (`VIEWS.post`) as a sheet.
 ///
-/// Active filter is read from [GoRouterState] (`/explore?filter=jobs|skills|network`) so deep links
-/// from Home and chip taps stay in sync with [StatefulShellRoute] branch state.
-///
-/// Claude Design "Current app style" › AppExplore.dc.html.
+/// Active segment is read from [GoRouterState] (`/explore?filter=jobs|skills|network`) so deep links
+/// from Home and elsewhere stay in sync with [StatefulShellRoute] branch state. No filter means
+/// People (the mockup's default segment; Home's search icon lands here).
 class ExploreScreen extends StatefulWidget {
   const ExploreScreen({super.key});
 
@@ -32,22 +29,18 @@ class ExploreScreen extends StatefulWidget {
   State<ExploreScreen> createState() => _ExploreScreenState();
 }
 
-enum _ExploreFilter { all, jobs, skills, networkSearch }
+enum _ExploreFilter { networkSearch, skills, jobs }
 
-const _filterLabels = <_ExploreFilter, String>{
-  _ExploreFilter.all: 'All',
-  _ExploreFilter.jobs: 'Jobs',
-  _ExploreFilter.skills: 'Skills',
-  _ExploreFilter.networkSearch: 'Network Search',
-};
+const _segmentLabels = ['People', 'Skills', 'Jobs'];
 
 class _ExploreScreenState extends State<ExploreScreen> {
   final _repo = ExploreListingsRepository();
   final _profileRepo = UserProfileRepository();
-  final _networkSearchController = TextEditingController();
+  final _searchController = TextEditingController();
   Timer? _networkDebounce;
   Timer? _searchQueryAnalyticsDebounce;
   String _networkQuery = '';
+  String _listingQuery = '';
   List<NetworkMemberHit> _networkHits = [];
   bool _networkLoading = false;
   bool _exploreStreamErrorLogged = false;
@@ -63,11 +56,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
       case 'skills':
       case 'skill':
         return _ExploreFilter.skills;
-      case 'network':
-      case 'networksearch':
-        return _ExploreFilter.networkSearch;
       default:
-        return _ExploreFilter.all;
+        return _ExploreFilter.networkSearch;
     }
   }
 
@@ -80,7 +70,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
   void dispose() {
     _networkDebounce?.cancel();
     _searchQueryAnalyticsDebounce?.cancel();
-    _networkSearchController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -92,7 +82,12 @@ class _ExploreScreenState extends State<ExploreScreen> {
     });
   }
 
-  void _onNetworkSearchChanged(String value) {
+  void _onSearchChanged(_ExploreFilter filter, String value) {
+    if (filter != _ExploreFilter.networkSearch) {
+      // Skills / Jobs: narrow the loaded listings on this device.
+      setState(() => _listingQuery = value.trim().toLowerCase());
+      return;
+    }
     _networkDebounce?.cancel();
     _networkDebounce = Timer(const Duration(milliseconds: 400), () => _runNetworkSearch(value));
 
@@ -159,28 +154,25 @@ class _ExploreScreenState extends State<ExploreScreen> {
     }
   }
 
-  /// Same analytics + navigation the old filter chips ran.
+  /// Same analytics + navigation the old filter tabs ran.
   void _selectFilter(BuildContext context, _ExploreFilter from, _ExploreFilter to) {
-    if (from != to) {
-      unawaited(
-        ExpansionAnalytics.log(
-          'explore_filter_changed',
-          sourceScreen: 'explore',
-          extra: <String, Object?>{'from': from.name, 'to': to.name},
-        ),
-      );
-    }
+    if (from == to) return;
+    unawaited(
+      ExpansionAnalytics.log(
+        'explore_filter_changed',
+        sourceScreen: 'explore',
+        extra: <String, Object?>{'from': from.name, 'to': to.name},
+      ),
+    );
     switch (to) {
-      case _ExploreFilter.all:
-        context.go('/explore');
       case _ExploreFilter.jobs:
         context.go('/explore?filter=jobs');
       case _ExploreFilter.skills:
         context.go('/explore?filter=skills');
       case _ExploreFilter.networkSearch:
         context.go('/explore?filter=network');
-        if (_networkSearchController.text.trim().length >= 2) {
-          _runNetworkSearch(_networkSearchController.text);
+        if (_searchController.text.trim().length >= 2) {
+          _runNetworkSearch(_searchController.text);
         }
     }
   }
@@ -192,139 +184,75 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      floatingActionButton: ExpansionComposeFab(
-        heroTag: 'compose-explore',
-        onPressed: () => _openPostMenu(context),
-      ),
-      body: Stack(
-        children: [
-          const ExRedPlanet(),
-          SafeArea(
-            bottom: false,
-            child: StreamBuilder<List<ExploreJob>>(
-              stream: _repo.watchJobs(),
-              builder: (context, jobSnap) {
-                return StreamBuilder<List<ExploreSkillListing>>(
-                  stream: _repo.watchSkillListings(),
-                  builder: (context, skillSnap) {
-                    return CustomScrollView(
-                      slivers: [
-                        SliverPadding(
-                          padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-                          sliver: SliverToBoxAdapter(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const Text('Explore', style: Ex.screenTitle),
-                                if (filter == _ExploreFilter.networkSearch) ...[
-                                  const SizedBox(height: 16),
-                                  _SearchPill(
-                                    controller: _networkSearchController,
-                                    onChanged: _onNetworkSearchChanged,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  const Text(
-                                    'Matches first and last names on member profiles (case-insensitive after you type).',
-                                    style: Ex.meta,
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                        SliverPadding(
-                          padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-                          sliver: SliverToBoxAdapter(
-                            child: _tileGrid(context, filter, jobSnap),
-                          ),
-                        ),
-                        const SliverToBoxAdapter(child: SizedBox(height: 8)),
-                        SliverToBoxAdapter(
-                          child: ExUnderlineTabs(
-                            labels: [for (final f in _ExploreFilter.values) _filterLabels[f]!],
-                            index: filter.index,
-                            onSelect: (i) => _selectFilter(context, filter, _ExploreFilter.values[i]),
-                          ),
-                        ),
-                        _listing(context, filter, uid, jobSnap, skillSnap),
-                      ],
-                    );
-                  },
+      body: SafeArea(
+        bottom: false,
+        child: StreamBuilder<List<ExploreJob>>(
+          stream: _repo.watchJobs(),
+          builder: (context, jobSnap) {
+            return StreamBuilder<List<ExploreSkillListing>>(
+              stream: _repo.watchSkillListings(),
+              builder: (context, skillSnap) {
+                final children = <Widget>[
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6, bottom: 14),
+                    child: Text('Explore', style: Xr.headline),
+                  ),
+                  XrSearchField(
+                    controller: _searchController,
+                    hint: switch (filter) {
+                      _ExploreFilter.networkSearch => 'Search members by name',
+                      _ExploreFilter.skills => 'Search skills',
+                      _ExploreFilter.jobs => 'Search jobs',
+                    },
+                    onChanged: (v) => _onSearchChanged(filter, v),
+                  ),
+                  const SizedBox(height: 12),
+                  XrSegments(
+                    labels: _segmentLabels,
+                    index: filter.index,
+                    onSelect: (i) => _selectFilter(context, filter, _ExploreFilter.values[i]),
+                  ),
+                  ..._content(context, filter, uid, jobSnap, skillSnap),
+                ];
+                return ListView(
+                  padding: const EdgeInsets.fromLTRB(Xr.gutter, Xr.viewTop, Xr.gutter, Xr.tabClearance),
+                  children: children,
                 );
               },
-            ),
-          ),
-        ],
+            );
+          },
+        ),
       ),
     );
   }
 
-  Widget _tileGrid(
-    BuildContext context,
-    _ExploreFilter filter,
-    AsyncSnapshot<List<ExploreJob>> jobSnap,
-  ) {
-    final jobCount = jobSnap.data?.length;
-    final jobsMeta = jobCount == null
-        ? 'Open roles'
-        : '$jobCount open ${jobCount == 1 ? 'role' : 'roles'}';
-    return Column(
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: _ExploreTile(
-                color: Ex.pink,
-                meta: 'Run matching',
-                title: 'Matches',
-                onTap: () => context.push('/matching'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _ExploreTile(
-                color: Ex.pink,
-                meta: jobsMeta,
-                title: 'Jobs',
-                onTap: () => _selectFilter(context, filter, _ExploreFilter.jobs),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: _ExploreTile(
-                color: Ex.teal,
-                meta: 'Trade what you know',
-                title: 'Skills',
-                onTap: () => _selectFilter(context, filter, _ExploreFilter.skills),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _ExploreTile(
-                color: Ex.gold,
-                meta: 'Network search',
-                title: 'People',
-                onTap: () => _selectFilter(context, filter, _ExploreFilter.networkSearch),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
+  bool _matches(Iterable<String?> fields) {
+    if (_listingQuery.isEmpty) return true;
+    for (final f in fields) {
+      if (f != null && f.toLowerCase().contains(_listingQuery)) return true;
+    }
+    return false;
   }
 
-  Widget _listing(
+  List<Widget> _content(
     BuildContext context,
     _ExploreFilter filter,
     String? uid,
     AsyncSnapshot<List<ExploreJob>> jobSnap,
     AsyncSnapshot<List<ExploreSkillListing>> skillSnap,
   ) {
-    final bottom = ExTabBar.clearance(context) + 20;
+    if (filter == _ExploreFilter.networkSearch) {
+      return [
+        _MatchesRow(onTap: () => context.push('/matching')),
+        _NetworkSearchSection(
+          query: _networkQuery,
+          loading: _networkLoading,
+          hits: _networkHits,
+          currentUid: uid,
+        ),
+      ];
+    }
+
     if (jobSnap.hasError || skillSnap.hasError) {
       if (!_exploreStreamErrorLogged) {
         _exploreStreamErrorLogged = true;
@@ -339,502 +267,160 @@ class _ExploreScreenState extends State<ExploreScreen> {
           );
         }
       }
-      return SliverPadding(
-        padding: EdgeInsets.fromLTRB(20, 20, 20, bottom),
-        sliver: SliverToBoxAdapter(
-          child: ExGlassCard(
-            child: Text('${jobSnap.error ?? skillSnap.error}', style: Ex.meta),
-          ),
-        ),
-      );
+      return [XrEmpty('${jobSnap.error ?? skillSnap.error}')];
     }
-    final jobs = jobSnap.data ?? [];
-    final skills = skillSnap.data ?? [];
-    final showJobs = filter == _ExploreFilter.all || filter == _ExploreFilter.jobs;
-    final showSkills = filter == _ExploreFilter.all || filter == _ExploreFilter.skills;
-    final showNetwork = filter == _ExploreFilter.networkSearch;
 
-    final children = <Widget>[];
-
-    if (showJobs) {
-      if (jobs.isEmpty && jobSnap.connectionState == ConnectionState.waiting) {
-        children.add(const _Loader());
-      } else if (jobs.isEmpty && filter == _ExploreFilter.jobs) {
-        children.add(const _Note('No jobs yet. Tap + to post one.'));
-      } else {
-        for (final j in jobs) {
-          children.add(
-            Padding(
-              padding: const EdgeInsets.only(bottom: 28),
-              child: _JobCard(job: j, currentUid: uid),
-            ),
-          );
-        }
+    if (filter == _ExploreFilter.jobs) {
+      final all = jobSnap.data ?? [];
+      if (all.isEmpty && jobSnap.connectionState == ConnectionState.waiting) {
+        return const [XrLoading()];
       }
-    }
-
-    if (showSkills) {
-      if (skills.isEmpty && skillSnap.connectionState == ConnectionState.waiting) {
-        children.add(const SizedBox.shrink());
-      } else if (skills.isEmpty && filter == _ExploreFilter.skills) {
-        children.add(const _Note('No skills on this feed. Open Skills hub for the full list.'));
-      } else {
-        for (final s in skills) {
-          children.add(
-            Padding(
-              padding: const EdgeInsets.only(bottom: 28),
-              child: _ExploreSkillRow(listing: s, currentUid: uid),
-            ),
-          );
-        }
-      }
-    }
-
-    if (showNetwork) {
-      children.add(
-        _NetworkSearchSection(
-          query: _networkQuery,
-          loading: _networkLoading,
-          hits: _networkHits,
-          currentUid: uid,
-        ),
-      );
-    }
-
-    if (children.isEmpty) {
-      children.add(const _Note('Nothing in this filter yet.', center: true));
-    }
-
-    return SliverPadding(
-      padding: EdgeInsets.fromLTRB(20, 20, 20, bottom),
-      sliver: SliverList(
-        delegate: SliverChildBuilderDelegate(
-          (context, i) => children[i],
-          childCount: children.length,
-        ),
-      ),
-    );
-  }
-
-  void _openPostMenu(BuildContext context) {
-    unawaited(ExpansionAnalytics.log('explore_post_menu_opened', sourceScreen: 'explore'));
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.work_outline, color: AppColors.primary),
-              title: const Text('Post a job'),
-              onTap: () async {
-                Navigator.pop(ctx);
-                unawaited(ExpansionAnalytics.log('explore_post_job_nav_started', sourceScreen: 'explore'));
-                if (await blockContentActionIfSuspended(context, blockedSurfaceEvent: 'explore_post_job_blocked_suspended')) {
-                  return;
-                }
-                if (context.mounted) context.push('/explore/jobs/create');
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.psychology_outlined, color: AppColors.primary),
-              title: const Text('Offer a skill'),
-              onTap: () async {
-                Navigator.pop(ctx);
-                if (await blockContentActionIfSuspended(context, blockedSurfaceEvent: 'explore_post_job_blocked_suspended')) {
-                  return;
-                }
-                if (context.mounted) context.push('/explore/skills/create');
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ---- Board pieces (AppExplore / AppMain vocabulary) -------------------------
-
-/// 17/600 tile + job-card title, .01em.
-const _tileTitle = TextStyle(
-  fontFamily: Cosmic.fontFamily,
-  fontSize: 17,
-  height: 1.15,
-  fontWeight: FontWeight.w600,
-  letterSpacing: 0.17,
-);
-
-/// The 48px search pill under the title: `rgba(255,255,255,.06)`, 18px
-/// `#9a9a9a` magnifier, 14px input.
-class _SearchPill extends StatelessWidget {
-  const _SearchPill({required this.controller, required this.onChanged});
-
-  final TextEditingController controller;
-  final ValueChanged<String> onChanged;
-
-  static const _grey = Color(0xFF9A9A9A);
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 48,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      decoration: BoxDecoration(
-        color: Ex.slot,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.search, size: 18, color: _grey),
-          const SizedBox(width: 10),
-          Expanded(
-            child: TextField(
-              controller: controller,
-              onChanged: onChanged,
-              textInputAction: TextInputAction.search,
-              cursorColor: Ex.gold,
-              style: const TextStyle(
-                fontFamily: Cosmic.fontFamily,
-                fontSize: 14,
-                color: Colors.white,
-              ),
-              decoration: const InputDecoration.collapsed(
-                hintText: 'Search by first or last name',
-                hintStyle: TextStyle(
-                  fontFamily: Cosmic.fontFamily,
-                  fontSize: 14,
-                  color: _grey,
-                ),
-              ),
-            ),
-          ),
+      if (all.isEmpty) return const [XrEmpty('No jobs yet. Tap + to post one.')];
+      final jobs = all
+          .where((j) => _matches([j.title, j.company, j.location, j.industry, j.description, j.authorName, ...j.skillsSeeking]))
+          .toList();
+      if (jobs.isEmpty) return const [XrEmpty('No jobs match that search.')];
+      return [
+        const SizedBox(height: 16),
+        for (var i = 0; i < jobs.length; i++) ...[
+          if (i > 0) const SizedBox(height: 10),
+          _JobCard(job: jobs[i], onTap: () => _showListingSheet(context, _Listing.job(jobs[i]), uid)),
         ],
-      ),
-    );
+      ];
+    }
+
+    final all = skillSnap.data ?? [];
+    if (all.isEmpty && skillSnap.connectionState == ConnectionState.waiting) {
+      return const [XrLoading()];
+    }
+    if (all.isEmpty) return const [XrEmpty('No skill listings yet. Tap + to offer one.')];
+    final skills = all
+        .where((s) => _matches([s.title, s.summary, s.location, s.industry, s.authorName, ...s.skillsOffering]))
+        .toList();
+    if (skills.isEmpty) return const [XrEmpty('No skills match that search.')];
+    return [
+      const SizedBox(height: 16),
+      for (var i = 0; i < skills.length; i++) ...[
+        if (i > 0) const SizedBox(height: 10),
+        _SkillCard(listing: skills[i], onTap: () => _showListingSheet(context, _Listing.skill(skills[i]), uid)),
+      ],
+    ];
   }
 }
 
-/// 130px coloured tile: 11/700 meta on top, 17/600 title at the bottom.
-class _ExploreTile extends StatelessWidget {
-  const _ExploreTile({
-    required this.color,
-    required this.meta,
-    required this.title,
-    required this.onTap,
-  });
+// ---- Pieces ----------------------------------------------------------------
 
-  final Color color;
-  final String meta;
-  final String title;
+String _join(List<String?> parts) => parts.where((p) => p != null && p.trim().isNotEmpty).join(' · ');
+
+/// The app's member matching (`/matching`) — no slot in the mockup, kept as a
+/// chip row at the top of People.
+class _MatchesRow extends StatelessWidget {
+  const _MatchesRow({required this.onTap});
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: color,
-      borderRadius: Ex.cardRadius,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: XrChip(
         onTap: onTap,
-        child: SizedBox(
-          height: 130,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  meta,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: Cosmic.fontFamily,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.black,
-                  ),
-                ),
-                Text(title, style: _tileTitle.copyWith(color: Colors.black)),
-              ],
+        child: const Row(
+          children: [
+            XrIcon('spark', size: 18, color: Xr.accentText),
+            SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Matches', style: TextStyle(fontFamily: Xr.font, fontSize: 13, fontWeight: FontWeight.w500, color: Colors.white)),
+                  Text('Run matching', style: Xr.captionPlain),
+                ],
+              ),
             ),
-          ),
+            XrIcon('chev', size: 18, color: Xr.muted),
+          ],
         ),
       ),
     );
   }
 }
 
-/// Outlined skill chip ("Skills in demand"): 12/600, 1px `.26` border, 14px radius.
-class _SkillChip extends StatelessWidget {
-  const _SkillChip(this.label);
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-      decoration: BoxDecoration(
-        border: Border.all(color: Ex.hairline),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Text(
-        label,
-        style: const TextStyle(
-          fontFamily: Cosmic.fontFamily,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: Colors.white,
-        ),
-      ),
-    );
-  }
-}
-
-class _Loader extends StatelessWidget {
-  const _Loader();
-
-  @override
-  Widget build(BuildContext context) => const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: CircularProgressIndicator(color: Ex.red),
-        ),
-      );
-}
-
-class _Note extends StatelessWidget {
-  const _Note(this.text, {this.center = false});
-
-  final String text;
-  final bool center;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: EdgeInsets.symmetric(vertical: 16, horizontal: center ? 12 : 0),
-        child: Text(
-          text,
-          textAlign: center ? TextAlign.center : TextAlign.start,
-          style: Ex.lede,
-        ),
-      );
-}
-
-/// AppMain "Now hiring" tile: glass card with a 3px pink top rule, then a pink
-/// eyebrow, poster line and a 40px outline pill under it.
+/// `.w-job` card: label, title, meta line.
 class _JobCard extends StatelessWidget {
-  const _JobCard({required this.job, required this.currentUid});
+  const _JobCard({required this.job, required this.onTap});
 
   final ExploreJob job;
-  final String? currentUid;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final isSelf = currentUid != null && job.authorId == currentUid;
-    final meta = [
-      if (job.industry != null && job.industry!.isNotEmpty) job.industry!,
-      if (job.company != null && job.company!.isNotEmpty) job.company!,
-      if (job.location != null && job.location!.isNotEmpty) job.location!,
-    ].join(' · ');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ExGlassCard(
-          topAccent: Ex.pink,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(job.title, style: _tileTitle.copyWith(color: Colors.white)),
-              if (meta.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(meta, style: Ex.meta),
-              ],
-              if (job.skillsSeeking.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [for (final s in job.skillsSeeking) _SkillChip(s)],
-                ),
-              ],
-              if (job.description != null && job.description!.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  job.description!,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: Ex.meta,
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-        const ExEyebrow('Now hiring', color: Ex.pink),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            PosterProfileAvatar(userId: job.authorId, displayNameHint: job.authorName, radius: 16),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (job.authorName != null)
-                    GestureDetector(
-                      onTap: job.authorId.isEmpty
-                          ? null
-                          : () => showUserProfileModal(context, userId: job.authorId),
-                      child: Text(job.authorName!, style: Ex.cardTitle),
-                    ),
-                  if (job.createdAt != null)
-                    Text(formatRelativeTime(job.createdAt!), style: Ex.meta),
-                ],
-              ),
+    final meta = _join([job.company, job.location, job.industry]);
+    return XrTile(
+      kind: XrTileKind.job,
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const XrTileLabel('Job', icon: 'brief'),
+          Text(job.title, style: Xr.wTitle),
+          if (meta.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(meta, style: Xr.wMeta.copyWith(color: const Color(0xBFFFFFFF))),
             ),
-          ],
-        ),
-        if (!isSelf) ...[
-          const SizedBox(height: 10),
-          ExPill(
-            label: 'Message',
-            kind: ExPillKind.outline,
-            height: 40,
-            onPressed: job.authorId.isEmpty
-                ? null
-                : () {
-                    unawaited(
-                      ExpansionAnalytics.log(
-                        'explore_job_message_author_clicked',
-                        entityId: job.id,
-                        sourceScreen: 'explore',
-                        attachmentType: 'job',
-                      ),
-                    );
-                    context.push('/messages/direct/${job.authorId}?attach=job&id=${job.id}');
-                  },
-          ),
+          if (job.skillsSeeking.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('Seeking: ${job.skillsSeeking.join(' · ')}', style: Xr.wMeta, maxLines: 2, overflow: TextOverflow.ellipsis),
+            ),
         ],
-      ],
+      ),
     );
   }
 }
 
-/// AppMain "Skill Swap" tile: teal card with the OFFERS block, then a light
-/// teal eyebrow, listing line and a 40px outline pill.
-class _ExploreSkillRow extends StatelessWidget {
-  const _ExploreSkillRow({required this.listing, required this.currentUid});
+/// `.w-skill` card: label, title, poster row.
+class _SkillCard extends StatelessWidget {
+  const _SkillCard({required this.listing, required this.onTap});
 
   final ExploreSkillListing listing;
-  final String? currentUid;
-
-  static const _swapLabel = TextStyle(
-    fontFamily: Cosmic.fontFamily,
-    fontSize: 10,
-    fontWeight: FontWeight.w500,
-    fontStyle: FontStyle.italic,
-    letterSpacing: 2.2,
-    color: Colors.black,
-  );
-
-  static const _swapValue = TextStyle(
-    fontFamily: Cosmic.fontFamily,
-    fontSize: 13,
-    height: 1.05,
-    fontWeight: FontWeight.w600,
-    letterSpacing: 0.13,
-    color: Colors.black,
-  );
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final isSelf = currentUid != null && listing.authorId == currentUid;
-    final meta = [
-      if (listing.industry != null && listing.industry!.isNotEmpty) listing.industry!,
-      if (listing.location != null && listing.location!.isNotEmpty) listing.location!,
-    ].join(' · ');
-    final offers = listing.skillsOffering.isNotEmpty
-        ? listing.skillsOffering.join(' · ')
-        : listing.title;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: const BoxDecoration(color: Ex.teal, borderRadius: Ex.cardRadius),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('OFFERS', style: _swapLabel),
-              const SizedBox(height: 3),
-              Text(offers, style: _swapValue),
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-        const ExEyebrow('Skill swap', color: Ex.tealLight),
-        const SizedBox(height: 6),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            PosterProfileAvatar(userId: listing.authorId, displayNameHint: listing.authorName, radius: 16),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+    final name = listing.authorName ?? '';
+    final meta = _join([listing.authorName, listing.location]);
+    return XrTile(
+      kind: XrTileKind.skill,
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          XrTileLabel(_join(['Skill', listing.industry]), icon: 'swap', color: Xr.tealText),
+          Text(listing.title, style: Xr.wTitle),
+          if (listing.skillsOffering.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('Offers: ${listing.skillsOffering.join(' · ')}', style: Xr.wMeta, maxLines: 2, overflow: TextOverflow.ellipsis),
+            ),
+          if (meta.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Row(
                 children: [
-                  Text(listing.title, style: Ex.cardTitle),
-                  if (meta.isNotEmpty) ...[
-                    const SizedBox(height: 3),
-                    Text(meta, style: Ex.meta),
-                  ],
+                  XrAvatar(name: name.isEmpty ? '?' : name, seed: listing.authorId, size: XrAvatarSize.xs),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(meta, style: Xr.wMeta, maxLines: 1, overflow: TextOverflow.ellipsis)),
                 ],
               ),
             ),
-          ],
-        ),
-        if (listing.summary != null && listing.summary!.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Text(
-            listing.summary!,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: Ex.meta,
-          ),
         ],
-        if (!isSelf) ...[
-          const SizedBox(height: 10),
-          ExPill(
-            label: 'Message',
-            kind: ExPillKind.outline,
-            height: 40,
-            onPressed: listing.authorId.isEmpty
-                ? null
-                : () {
-                    unawaited(
-                      ExpansionAnalytics.log(
-                        'explore_skill_message_author_clicked',
-                        entityId: listing.id,
-                        sourceScreen: 'explore',
-                        attachmentType: 'skill',
-                      ),
-                    );
-                    context.push(
-                      '/messages/direct/${listing.authorId}?attach=skill&id=${listing.id}',
-                    );
-                  },
-          ),
-        ],
-      ],
+      ),
     );
   }
 }
 
-/// Network search results (the search pill itself sits under the title).
+/// Network search results under the segments.
 class _NetworkSearchSection extends StatelessWidget {
   const _NetworkSearchSection({
     required this.query,
@@ -850,40 +436,44 @@ class _NetworkSearchSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (loading)
-            const _Loader()
-          else if (query.length < 2)
-            const _Note('Enter at least 2 characters to search.')
-          else if (hits.isEmpty)
-            const _Note('No members match that search.')
-          else
-            for (final h in hits) _NetworkMemberCard(hit: h, currentUid: currentUid),
-        ],
-      ),
+    if (loading) return const XrLoading();
+    if (query.length < 2) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 20),
+        child: Text(
+          'Type at least 2 characters. Search matches first and last names on member profiles.',
+          style: Xr.caption,
+        ),
+      );
+    }
+    if (hits.isEmpty) return const XrEmpty('No members match that search.');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        XrSection(hits.length == 1 ? '1 person' : '${hits.length} people', margin: const EdgeInsets.only(top: 20, bottom: 4)),
+        for (var i = 0; i < hits.length; i++)
+          _NetworkMemberRow(hit: hits[i], currentUid: currentUid, last: i == hits.length - 1),
+      ],
     );
   }
 }
 
-/// AppMatches list row: 56px avatar, 14/700 name, 12px muted meta, rule under.
-class _NetworkMemberCard extends StatelessWidget {
-  const _NetworkMemberCard({required this.hit, required this.currentUid});
+/// `.list-row`: avatar, name, profession · location, Message.
+class _NetworkMemberRow extends StatelessWidget {
+  const _NetworkMemberRow({required this.hit, required this.currentUid, required this.last});
 
   final NetworkMemberHit hit;
   final String? currentUid;
+  final bool last;
 
   @override
   Widget build(BuildContext context) {
     final isSelf = currentUid != null && hit.uid == currentUid;
-    final meta = [
-      if (hit.profession != null && hit.profession!.isNotEmpty) hit.profession!,
-      if (hit.locationLine != null && hit.locationLine!.isNotEmpty) hit.locationLine!,
-    ].join(' · ');
-    return InkWell(
+    return XrListRow(
+      last: last,
+      leading: XrAvatar(name: hit.displayName, seed: hit.uid, size: XrAvatarSize.sm),
+      title: hit.displayName,
+      subtitle: _join([hit.profession, hit.locationLine]),
       onTap: () {
         unawaited(
           ExpansionAnalytics.log(
@@ -894,59 +484,192 @@ class _NetworkMemberCard extends StatelessWidget {
         );
         showUserProfileModal(context, userId: hit.uid);
       },
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: Ex.rule)),
-        ),
-        child: Row(
-          children: [
-            PosterProfileAvatar(userId: hit.uid, displayNameHint: hit.displayName, radius: 28),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    hit.displayName,
-                    style: const TextStyle(
-                      fontFamily: Cosmic.fontFamily,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
+      trailing: isSelf
+          ? const Text('You', style: Xr.listSub)
+          : XrPill(
+              label: 'Message',
+              small: true,
+              onPressed: () {
+                unawaited(
+                  ExpansionAnalytics.log(
+                    'explore_network_member_message_clicked',
+                    entityId: hit.uid,
+                    sourceScreen: 'explore',
+                    attachmentType: 'dm',
                   ),
-                  if (meta.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(meta, style: Ex.meta, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  ],
-                ],
-              ),
+                );
+                context.push('/messages/direct/${hit.uid}');
+              },
             ),
-            const SizedBox(width: 10),
-            if (isSelf)
-              Text('You', style: Ex.meta.copyWith(fontWeight: FontWeight.w500))
-            else
-              ExPill(
-                label: 'Message',
-                kind: ExPillKind.outline,
-                height: 40,
-                expand: false,
-                onPressed: () {
-                  unawaited(
-                    ExpansionAnalytics.log(
-                      'explore_network_member_message_clicked',
-                      entityId: hit.uid,
-                      sourceScreen: 'explore',
-                      attachmentType: 'dm',
-                    ),
-                  );
-                  context.push('/messages/direct/${hit.uid}');
-                },
-              ),
-          ],
-        ),
-      ),
     );
   }
+}
+
+// ---- Listing detail (VIEWS.post) --------------------------------------------
+
+/// The real fields a job or skill listing shares, for the detail sheet.
+class _Listing {
+  const _Listing({
+    required this.isJob,
+    required this.id,
+    required this.title,
+    required this.authorId,
+    this.authorName,
+    this.industry,
+    this.location,
+    this.company,
+    this.body,
+    this.skills = const [],
+    this.createdAt,
+  });
+
+  factory _Listing.job(ExploreJob j) => _Listing(
+        isJob: true,
+        id: j.id,
+        title: j.title,
+        authorId: j.authorId,
+        authorName: j.authorName,
+        industry: j.industry,
+        location: j.location,
+        company: j.company,
+        body: j.description,
+        skills: j.skillsSeeking,
+        createdAt: j.createdAt,
+      );
+
+  factory _Listing.skill(ExploreSkillListing s) => _Listing(
+        isJob: false,
+        id: s.id,
+        title: s.title,
+        authorId: s.authorId,
+        authorName: s.authorName,
+        industry: s.industry,
+        location: s.location,
+        body: s.summary,
+        skills: s.skillsOffering,
+        createdAt: s.createdAt,
+      );
+
+  final bool isJob;
+  final String id;
+  final String title;
+  final String authorId;
+  final String? authorName;
+  final String? industry;
+  final String? location;
+  final String? company;
+  final String? body;
+  final List<String> skills;
+  final DateTime? createdAt;
+}
+
+void _showListingSheet(BuildContext context, _Listing l, String? currentUid) {
+  final isSelf = currentUid != null && l.authorId == currentUid;
+  final name = (l.authorName ?? '').trim();
+  final first = name.isEmpty ? '' : name.split(RegExp(r'\s+')).first;
+  final canMessage = !isSelf && l.authorId.isNotEmpty;
+
+  void message(BuildContext sheetCtx) {
+    Navigator.of(sheetCtx).pop();
+    unawaited(
+      ExpansionAnalytics.log(
+        l.isJob ? 'explore_job_message_author_clicked' : 'explore_skill_message_author_clicked',
+        entityId: l.id,
+        sourceScreen: 'explore',
+        attachmentType: l.isJob ? 'job' : 'skill',
+      ),
+    );
+    context.push('/messages/direct/${l.authorId}?attach=${l.isJob ? 'job' : 'skill'}&id=${l.id}');
+  }
+
+  void openPoster(BuildContext sheetCtx) {
+    Navigator.of(sheetCtx).pop();
+    showUserProfileModal(context, userId: l.authorId);
+  }
+
+  const capStyle = TextStyle(fontFamily: Xr.font, fontSize: 11, fontWeight: FontWeight.w300, fontStyle: FontStyle.italic, letterSpacing: 1, color: Xr.faint);
+  final location = (l.location ?? '').trim();
+  final body = (l.body ?? '').trim();
+
+  showXrSheet<void>(
+    context,
+    builder: (sheetCtx) => SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 6),
+          Center(
+            child: XrEyebrow(
+              _join([l.isJob ? 'Job' : 'Skill', l.industry]),
+              center: true,
+              color: l.isJob ? Xr.accentText : Xr.tealText,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(l.title, textAlign: TextAlign.center, style: Xr.headline),
+          if (location.isNotEmpty || l.createdAt != null) ...[
+            const SizedBox(height: 14),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 24,
+              runSpacing: 6,
+              children: [
+                if (location.isNotEmpty)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const XrIcon('pin', size: 12, color: Xr.faint),
+                      const SizedBox(width: 4),
+                      Text(location.toUpperCase(), style: capStyle),
+                    ],
+                  ),
+                if (l.createdAt != null) Text('Posted ${formatRelativeTime(l.createdAt)}'.toUpperCase(), style: capStyle),
+              ],
+            ),
+          ],
+          const XrHair(margin: EdgeInsets.only(top: 22)),
+          if (body.isNotEmpty) ...[
+            XrSerifCap(l.isJob ? 'About the role' : 'What’s offered'),
+            Text(body, style: Xr.bodyText),
+          ],
+          if (l.skills.isNotEmpty) ...[
+            XrSerifCap(l.isJob ? 'Skills seeking' : 'Skills offered'),
+            XrTags(children: [for (final s in l.skills) XrTag(s)]),
+          ],
+          const XrSerifCap('Posted by'),
+          XrChip(
+            onTap: l.authorId.isEmpty ? null : () => openPoster(sheetCtx),
+            child: Row(
+              children: [
+                XrAvatar(name: name.isEmpty ? '?' : name, seed: l.authorId, size: XrAvatarSize.sm),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isSelf ? '${name.isEmpty ? 'Member' : name} (you)' : (name.isEmpty ? 'Member' : name),
+                        style: const TextStyle(fontFamily: Xr.font, fontSize: 13, fontWeight: FontWeight.w500, color: Colors.white),
+                      ),
+                      if ((l.company ?? '').trim().isNotEmpty) Text(l.company!.trim(), style: Xr.captionPlain),
+                    ],
+                  ),
+                ),
+                if (l.authorId.isNotEmpty) const XrIcon('chev', size: 18, color: Xr.muted),
+              ],
+            ),
+          ),
+          if (canMessage) ...[
+            const SizedBox(height: 24),
+            XrPill(
+              label: first.isEmpty ? 'Message' : 'Message $first',
+              icon: 'msg',
+              block: true,
+              onPressed: () => message(sheetCtx),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
 }
